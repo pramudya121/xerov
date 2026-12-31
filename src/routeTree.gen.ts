@@ -21,6 +21,7 @@ import { Route as DomainsRouteImport } from './routes/domains'
 import { Route as FarmRouteImport } from './routes/farm'
 import { Route as FaucetRouteImport } from './routes/faucet'
 import { Route as LiquidityRouteImport } from './routes/liquidity'
+import { Route as MintRouteImport } from './routes/mint'
 import { Route as PoolsRouteImport } from './routes/pools'
 import { Route as PortfolioRouteImport } from './routes/portfolio'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
@@ -88,6 +89,11 @@ const LiquidityRoute = LiquidityRouteImport.update({
   path: '/liquidity',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MintRoute = MintRouteImport.update({
+  id: '/mint',
+  path: '/mint',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PoolsRoute = PoolsRouteImport.update({
   id: '/pools',
   path: '/pools',
@@ -132,6 +138,7 @@ export interface FileRoutesByFullPath {
   '/farm': typeof FarmRoute
   '/faucet': typeof FaucetRoute
   '/liquidity': typeof LiquidityRoute
+  '/mint': typeof MintRoute
   '/pools': typeof PoolsRoute
   '/portfolio': typeof PortfolioRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
@@ -152,6 +159,7 @@ export interface FileRoutesByTo {
   '/farm': typeof FarmRoute
   '/faucet': typeof FaucetRoute
   '/liquidity': typeof LiquidityRoute
+  '/mint': typeof MintRoute
   '/pools': typeof PoolsRoute
   '/portfolio': typeof PortfolioRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
@@ -173,6 +181,7 @@ export interface FileRoutesById {
   '/farm': typeof FarmRoute
   '/faucet': typeof FaucetRoute
   '/liquidity': typeof LiquidityRoute
+  '/mint': typeof MintRoute
   '/pools': typeof PoolsRoute
   '/portfolio': typeof PortfolioRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
@@ -195,6 +204,7 @@ export interface FileRouteTypes {
     | '/farm'
     | '/faucet'
     | '/liquidity'
+    | '/mint'
     | '/pools'
     | '/portfolio'
     | '/sitemap.xml'
@@ -215,6 +225,7 @@ export interface FileRouteTypes {
     | '/farm'
     | '/faucet'
     | '/liquidity'
+    | '/mint'
     | '/pools'
     | '/portfolio'
     | '/sitemap.xml'
@@ -235,6 +246,7 @@ export interface FileRouteTypes {
     | '/farm'
     | '/faucet'
     | '/liquidity'
+    | '/mint'
     | '/pools'
     | '/portfolio'
     | '/sitemap.xml'
@@ -256,6 +268,7 @@ export interface RootRouteChildren {
   FarmRoute: typeof FarmRoute
   FaucetRoute: typeof FaucetRoute
   LiquidityRoute: typeof LiquidityRoute
+  MintRoute: typeof MintRoute
   PoolsRoute: typeof PoolsRoute
   PortfolioRoute: typeof PortfolioRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
@@ -350,6 +363,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LiquidityRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/mint': {
+      id: '/mint'
+      path: '/mint'
+      fullPath: '/mint'
+      preLoaderRoute: typeof MintRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/pools': {
       id: '/pools'
       path: '/pools'
@@ -408,6 +428,7 @@ const rootRouteChildren: RootRouteChildren = {
   FarmRoute: FarmRoute,
   FaucetRoute: FaucetRoute,
   LiquidityRoute: LiquidityRoute,
+  MintRoute: MintRoute,
   PoolsRoute: PoolsRoute,
   PortfolioRoute: PortfolioRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
