@@ -23,7 +23,9 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { WalletModal } from "@/components/wallet/ConnectButton";
 import { base } from "@/lib/chain";
-import passportArt from "@/assets/orvex-hero-neon.jpg";
+
+const passportArt =
+  "https://cdn.builder.io/api/v1/image/assets%2F9d3f5d2ab86a4b8d918d0e683ad653ff%2Ff88b966a30dc4eb78440507ab38327a0?format=webp&width=800&height=1200";
 
 const CONTRACT = "0xAd348989FBe2A3d0daAAbca904261b9408FB9D01" as const;
 const TOKEN_ID = 0n;
