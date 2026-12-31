@@ -16,6 +16,7 @@ const NAV = [
   { to: "/domains", label: "Domains" },
   { to: "/analytics", label: "Analytics" },
   { to: "/portfolio", label: "Portfolio" },
+  { to: "/mint", label: "NFT Mint" },
   { to: "/faucet", label: "Faucet" },
 ];
 

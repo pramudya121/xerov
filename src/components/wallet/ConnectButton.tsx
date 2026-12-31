@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useConnect, useAccount, useDisconnect, useChainId, useSwitchChain } from "wagmi";
-import { litvm } from "@/lib/chain";
+import { useRouterState } from "@tanstack/react-router";
+import { base, litvm } from "@/lib/chain";
 import { useEip6963Providers, type Eip6963Detail } from "@/lib/eip6963";
 import { usePrimaryDomain } from "@/lib/primaryDomain";
 import logo from "@/assets/orvex-logo.webp";
@@ -440,9 +441,11 @@ export function ConnectButton() {
   const { disconnect } = useDisconnect();
   const { connectAsync, connectors } = useConnect();
   const chainId = useChainId();
+  const { location } = useRouterState();
+  const targetChain = location.pathname.startsWith("/mint") ? base : litvm;
   const { switchChain } = useSwitchChain();
   const detected = useEip6963Providers();
-  const wrong = isConnected && chainId !== litvm.id;
+  const wrong = isConnected && chainId !== targetChain.id;
   const [switching, setSwitching] = useState<string | null>(null);
   const primaryDomain = usePrimaryDomain(address);
 
@@ -465,9 +468,9 @@ export function ConnectButton() {
 
   useEffect(() => {
     if (wrong) {
-      try { switchChain({ chainId: litvm.id }); } catch { /* noop */ }
+      try { switchChain({ chainId: targetChain.id }); } catch { /* noop */ }
     }
-  }, [wrong, switchChain]);
+  }, [wrong, switchChain, targetChain.id]);
 
   useEffect(() => {
     if (!switcherOpen) return;
@@ -528,10 +531,10 @@ export function ConnectButton() {
     <div className="flex items-center gap-2">
       {wrong && (
         <button
-          onClick={() => switchChain({ chainId: litvm.id })}
+          onClick={() => switchChain({ chainId: targetChain.id })}
           className="px-3 py-2 rounded-xl bg-destructive text-destructive-foreground text-xs font-semibold"
         >
-          Switch to LitVM
+          Switch to {targetChain.name}
         </button>
       )}
       <div className="relative">

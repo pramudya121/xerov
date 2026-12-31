@@ -1,4 +1,6 @@
-import type { Chain } from "viem";
+import { base as baseChain, type Chain } from "viem/chains";
+
+export const base = baseChain;
 
 export const litvm = {
   id: 4441,
