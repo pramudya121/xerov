@@ -4,15 +4,17 @@ import { pairAbi } from "@/lib/abis/pair";
 import { TOKENS } from "@/lib/tokens";
 import { explorerTx } from "@/lib/chain";
 import { fmt } from "@/lib/format";
-import { parseAbiItem, type Address, type Log } from "viem";
+import { parseAbiItem, type Address } from "viem";
 import { useMemo } from "react";
 
 const SWAP_EVT = parseAbiItem(
-  "event Swap(address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out, address indexed to)"
+  "event Swap(address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out, address indexed to)",
 );
-const MINT_EVT = parseAbiItem("event Mint(address indexed sender, uint256 amount0, uint256 amount1)");
+const MINT_EVT = parseAbiItem(
+  "event Mint(address indexed sender, uint256 amount0, uint256 amount1)",
+);
 const BURN_EVT = parseAbiItem(
-  "event Burn(address indexed sender, uint256 amount0, uint256 amount1, address indexed to)"
+  "event Burn(address indexed sender, uint256 amount0, uint256 amount1, address indexed to)",
 );
 
 type Activity = {
@@ -20,10 +22,21 @@ type Activity = {
   block: bigint;
   pair: Address;
   kind: "Swap" | "Add" | "Remove";
-  a0In: bigint; a1In: bigint; a0Out: bigint; a1Out: bigint;
+  a0In: bigint;
+  a1In: bigint;
+  a0Out: bigint;
+  a1Out: bigint;
 };
 
 const LOOKBACK = 50_000n;
+
+type BlockRange = { fromBlock: bigint; toBlock: bigint };
+
+function getChunkedLogs<T>(ranges: BlockRange[], readRange: (range: BlockRange) => Promise<T[]>) {
+  return Promise.all(ranges.map(readRange))
+    .then((chunks) => chunks.flat())
+    .catch(() => [] as T[]);
+}
 
 export function ActivityFeed({ owner }: { owner: Address }) {
   const client = usePublicClient();
@@ -36,23 +49,60 @@ export function ActivityFeed({ owner }: { owner: Address }) {
       if (!client) return [];
       const head = await client.getBlockNumber();
       const from = head > LOOKBACK ? head - LOOKBACK : 0n;
+      const ranges: { fromBlock: bigint; toBlock: bigint }[] = [];
+      for (let start = from; start <= head; start += 2_500n) {
+        ranges.push({ fromBlock: start, toBlock: start + 2_499n > head ? head : start + 2_499n });
+      }
       const [swaps, mints, burns] = await Promise.all([
-        client.getLogs({ event: SWAP_EVT, args: { to: owner }, fromBlock: from, toBlock: head }).catch(() => [] as Log[]),
-        client.getLogs({ event: MINT_EVT, args: { sender: owner }, fromBlock: from, toBlock: head }).catch(() => [] as Log[]),
-        client.getLogs({ event: BURN_EVT, args: { to: owner }, fromBlock: from, toBlock: head }).catch(() => [] as Log[]),
+        getChunkedLogs(ranges, (range) =>
+          client.getLogs({ event: SWAP_EVT, args: { to: owner }, ...range }),
+        ),
+        getChunkedLogs(ranges, (range) =>
+          client.getLogs({ event: MINT_EVT, args: { sender: owner }, ...range }),
+        ),
+        getChunkedLogs(ranges, (range) =>
+          client.getLogs({ event: BURN_EVT, args: { to: owner }, ...range }),
+        ),
       ]);
       const out: Activity[] = [];
-      for (const l of swaps as any[]) {
-        out.push({ hash: l.transactionHash, block: l.blockNumber, pair: l.address, kind: "Swap",
-          a0In: l.args.amount0In, a1In: l.args.amount1In, a0Out: l.args.amount0Out, a1Out: l.args.amount1Out });
+      for (const l of swaps) {
+        if (!l.transactionHash || l.blockNumber === null) continue;
+        out.push({
+          hash: l.transactionHash,
+          block: l.blockNumber,
+          pair: l.address,
+          kind: "Swap",
+          a0In: l.args.amount0In ?? 0n,
+          a1In: l.args.amount1In ?? 0n,
+          a0Out: l.args.amount0Out ?? 0n,
+          a1Out: l.args.amount1Out ?? 0n,
+        });
       }
-      for (const l of mints as any[]) {
-        out.push({ hash: l.transactionHash, block: l.blockNumber, pair: l.address, kind: "Add",
-          a0In: l.args.amount0, a1In: l.args.amount1, a0Out: 0n, a1Out: 0n });
+      for (const l of mints) {
+        if (!l.transactionHash || l.blockNumber === null) continue;
+        out.push({
+          hash: l.transactionHash,
+          block: l.blockNumber,
+          pair: l.address,
+          kind: "Add",
+          a0In: l.args.amount0 ?? 0n,
+          a1In: l.args.amount1 ?? 0n,
+          a0Out: 0n,
+          a1Out: 0n,
+        });
       }
-      for (const l of burns as any[]) {
-        out.push({ hash: l.transactionHash, block: l.blockNumber, pair: l.address, kind: "Remove",
-          a0In: 0n, a1In: 0n, a0Out: l.args.amount0, a1Out: l.args.amount1 });
+      for (const l of burns) {
+        if (!l.transactionHash || l.blockNumber === null) continue;
+        out.push({
+          hash: l.transactionHash,
+          block: l.blockNumber,
+          pair: l.address,
+          kind: "Remove",
+          a0In: 0n,
+          a1In: 0n,
+          a0Out: l.args.amount0 ?? 0n,
+          a1Out: l.args.amount1 ?? 0n,
+        });
       }
       return out.sort((a, b) => Number(b.block - a.block)).slice(0, 25);
     },
@@ -78,15 +128,29 @@ export function ActivityFeed({ owner }: { owner: Address }) {
     return m;
   }, [uniquePairs, meta.data]);
 
-  if (q.isLoading) return <div className="glass rounded-2xl p-6 text-sm text-muted-foreground text-center">Loading activity…</div>;
-  if (items.length === 0) return <div className="glass rounded-2xl p-6 text-sm text-muted-foreground text-center">No recent activity in the last {Number(LOOKBACK).toLocaleString()} blocks.</div>;
+  if (q.isLoading)
+    return (
+      <div className="glass rounded-2xl p-6 text-sm text-muted-foreground text-center">
+        Loading activity…
+      </div>
+    );
+  if (items.length === 0)
+    return (
+      <div className="glass rounded-2xl p-6 text-sm text-muted-foreground text-center">
+        No recent activity in the last {Number(LOOKBACK).toLocaleString()} blocks.
+      </div>
+    );
 
   return (
     <div className="space-y-2">
       {items.map((it, idx) => {
         const pt = pairTokens.get(it.pair);
-        const tk0 = pt?.t0 ? TOKENS.find((t) => t.address.toLowerCase() === pt.t0!.toLowerCase()) : undefined;
-        const tk1 = pt?.t1 ? TOKENS.find((t) => t.address.toLowerCase() === pt.t1!.toLowerCase()) : undefined;
+        const tk0 = pt?.t0
+          ? TOKENS.find((t) => t.address.toLowerCase() === pt.t0!.toLowerCase())
+          : undefined;
+        const tk1 = pt?.t1
+          ? TOKENS.find((t) => t.address.toLowerCase() === pt.t1!.toLowerCase())
+          : undefined;
         const d0 = tk0?.decimals ?? 18;
         const d1 = tk1?.decimals ?? 18;
         let label = "";
@@ -102,21 +166,44 @@ export function ActivityFeed({ owner }: { owner: Address }) {
           label = `−${fmt(it.a0Out, d0)} ${tk0?.symbol ?? "?"} & −${fmt(it.a1Out, d1)} ${tk1?.symbol ?? "?"}`;
         }
         const kindClass =
-          it.kind === "Swap" ? "bg-primary/15 text-primary"
-          : it.kind === "Add" ? "bg-emerald-500/15 text-emerald-400"
-          : "bg-amber-500/15 text-amber-400";
+          it.kind === "Swap"
+            ? "bg-primary/15 text-primary"
+            : it.kind === "Add"
+              ? "bg-emerald-500/15 text-emerald-400"
+              : "bg-amber-500/15 text-amber-400";
         return (
-          <a key={`${it.hash}-${idx}`} href={explorerTx(it.hash)} target="_blank" rel="noreferrer"
-             className="glass rounded-xl px-4 py-3 flex items-center justify-between hover:neon-border transition">
+          <a
+            key={`${it.hash}-${idx}`}
+            href={explorerTx(it.hash)}
+            target="_blank"
+            rel="noreferrer"
+            className="glass rounded-xl px-4 py-3 flex items-center justify-between hover:neon-border transition"
+          >
             <div className="flex items-center gap-3 min-w-0">
-              <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${kindClass}`}>{it.kind}</span>
+              <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${kindClass}`}>
+                {it.kind}
+              </span>
               <div className="flex -space-x-2">
-                {tk0 && <img src={tk0.logo} alt={`${tk0.symbol} token logo`} className="h-7 w-7 rounded-full ring-2 ring-background" />}
-                {tk1 && <img src={tk1.logo} alt={`${tk1.symbol} token logo`} className="h-7 w-7 rounded-full ring-2 ring-background" />}
+                {tk0 && (
+                  <img
+                    src={tk0.logo}
+                    alt={`${tk0.symbol} token logo`}
+                    className="h-7 w-7 rounded-full ring-2 ring-background"
+                  />
+                )}
+                {tk1 && (
+                  <img
+                    src={tk1.logo}
+                    alt={`${tk1.symbol} token logo`}
+                    className="h-7 w-7 rounded-full ring-2 ring-background"
+                  />
+                )}
               </div>
               <span className="text-sm truncate">{label}</span>
             </div>
-            <span className="text-xs text-muted-foreground font-mono shrink-0 ml-3">#{it.block.toString()} ↗</span>
+            <span className="text-xs text-muted-foreground font-mono shrink-0 ml-3">
+              #{it.block.toString()} ↗
+            </span>
           </a>
         );
       })}

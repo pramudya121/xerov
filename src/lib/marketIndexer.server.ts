@@ -15,8 +15,7 @@ import {
 } from "viem";
 import { litvm, ADDR, DEXES } from "./chain";
 
-const SWAP_TOPIC0 =
-  "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822";
+const SWAP_TOPIC0 = "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822";
 
 const swapEventAbi = [
   parseAbiItem(
@@ -43,7 +42,7 @@ const aggregate3Abi = [
   ),
 ];
 
-const CHUNK = 5_000n;
+const CHUNK = 2_500n;
 const CHUNKS_PER_RUN = 4; // ≈ 20k blocks (~11h of chain) per run
 const FIRST_RUN_LOOKBACK = 400_000n; // ~9 days of history on first run
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
@@ -77,11 +76,18 @@ async function aggregate(calls: { target: string; callData: string }[]) {
         address: ADDR.multicall as Address,
         abi: aggregate3Abi,
         functionName: "aggregate3",
-        args: [slice.map((c) => ({ target: c.target as Address, allowFailure: true, callData: c.callData as `0x${string}` }))],
+        args: [
+          slice.map((c) => ({
+            target: c.target as Address,
+            allowFailure: true,
+            callData: c.callData as `0x${string}`,
+          })),
+        ],
       })) as { success: boolean; returnData: `0x${string}` }[];
       out.push(...res);
     } catch {
-      for (let j = 0; j < slice.length; j++) out.push({ success: false, returnData: "0x" as `0x${string}` });
+      for (let j = 0; j < slice.length; j++)
+        out.push({ success: false, returnData: "0x" as `0x${string}` });
     }
   }
   return out;
@@ -92,7 +98,15 @@ function decodeString(data: `0x${string}`): string | null {
     if (!data || data === "0x" || data.length < 138) return null;
     const [offset, len] = [BigInt(data.slice(10, 74)), BigInt(data.slice(74, 138))];
     const n = Number(len);
-    return Buffer.from(data.slice(138 + Number(offset) * 2, 138 + Number(offset) * 2 + n * 2).replace(/0+$/, "").slice(0, n * 2) || "", "hex").toString("utf8").replace(/\0/g, "");
+    return Buffer.from(
+      data
+        .slice(138 + Number(offset) * 2, 138 + Number(offset) * 2 + n * 2)
+        .replace(/0+$/, "")
+        .slice(0, n * 2) || "",
+      "hex",
+    )
+      .toString("utf8")
+      .replace(/\0/g, "");
   } catch {
     return null;
   }
@@ -160,7 +174,7 @@ export async function runIndexerOnce(): Promise<IndexerResult> {
     const tFrom = Number(bFrom.timestamp);
     const tHead = Number(bHead.timestamp);
     const timeAt = (block: bigint) =>
-      block >= head ? tHead : tFrom + ((Number(block - from) * (tHead - tFrom)) / span);
+      block >= head ? tHead : tFrom + (Number(block - from) * (tHead - tFrom)) / span;
 
     const swapRows: Record<string, unknown>[] = [];
     const touchedPools = new Set<string>();
@@ -169,7 +183,14 @@ export async function runIndexerOnce(): Promise<IndexerResult> {
 
     for (let i = 0; i < 64 && from <= head && i < CHUNKS_PER_RUN * 8; i++) {
       const end = from + chunk - 1n > head ? head : from + chunk - 1n;
-      let logs: { address: string; blockNumber: bigint; logIndex: number; data: `0x${string}`; topics: `0x${string}`[]; transactionHash?: string }[] = [];
+      let logs: {
+        address: string;
+        blockNumber: bigint;
+        logIndex: number;
+        data: `0x${string}`;
+        topics: `0x${string}`[];
+        transactionHash?: string;
+      }[] = [];
       try {
         const raw = (await client.request({
           method: "eth_getLogs",
@@ -187,7 +208,11 @@ export async function runIndexerOnce(): Promise<IndexerResult> {
 
       for (const log of logs) {
         try {
-          const decoded = decodeEventLog({ abi: swapEventAbi, data: log.data, topics: log.topics as [`0x${string}`, ...`0x${string}`[]] });
+          const decoded = decodeEventLog({
+            abi: swapEventAbi,
+            data: log.data,
+            topics: log.topics as [`0x${string}`, ...`0x${string}`[]],
+          });
           const pool = log.address.toLowerCase();
           touchedPools.add(pool);
           swapRows.push({
@@ -233,11 +258,20 @@ export async function runIndexerOnce(): Promise<IndexerResult> {
     const newPools = [...touchedPools].filter((p) => !known.has(p));
     const metaCalls: { target: string; callData: string }[] = [];
     for (const p of newPools) {
-      metaCalls.push({ target: p, callData: encodeFunctionData({ abi: poolAbi, functionName: "token0" }) });
-      metaCalls.push({ target: p, callData: encodeFunctionData({ abi: poolAbi, functionName: "token1" }) });
+      metaCalls.push({
+        target: p,
+        callData: encodeFunctionData({ abi: poolAbi, functionName: "token0" }),
+      });
+      metaCalls.push({
+        target: p,
+        callData: encodeFunctionData({ abi: poolAbi, functionName: "token1" }),
+      });
     }
     for (const p of touchedPools) {
-      metaCalls.push({ target: p, callData: encodeFunctionData({ abi: poolAbi, functionName: "getReserves" }) });
+      metaCalls.push({
+        target: p,
+        callData: encodeFunctionData({ abi: poolAbi, functionName: "getReserves" }),
+      });
     }
     const metaRes = await aggregate(metaCalls);
     const resAt = (idx: number) => metaRes[newPools.length * 2 + idx];
@@ -259,7 +293,10 @@ export async function runIndexerOnce(): Promise<IndexerResult> {
       const data = resAt(i)?.returnData ?? "0x";
       // getReserves returns (uint112,uint112,uint32) — first two 32-byte words
       if (data.length >= 194) {
-        reserves.set(p, { r0: BigInt(data.slice(2, 66)).toString(), r1: BigInt(data.slice(66, 130)).toString() });
+        reserves.set(p, {
+          r0: BigInt(data.slice(2, 66)).toString(),
+          r1: BigInt(data.slice(66, 130)).toString(),
+        });
       }
     });
 
@@ -272,9 +309,18 @@ export async function runIndexerOnce(): Promise<IndexerResult> {
     const tokenCalls: { target: string; callData: string }[] = [];
     for (const t of seenTokens) {
       if (t === ZERO) continue;
-      tokenCalls.push({ target: t, callData: encodeFunctionData({ abi: tokenAbi, functionName: "symbol" }) });
-      tokenCalls.push({ target: t, callData: encodeFunctionData({ abi: tokenAbi, functionName: "name" }) });
-      tokenCalls.push({ target: t, callData: encodeFunctionData({ abi: tokenAbi, functionName: "decimals" }) });
+      tokenCalls.push({
+        target: t,
+        callData: encodeFunctionData({ abi: tokenAbi, functionName: "symbol" }),
+      });
+      tokenCalls.push({
+        target: t,
+        callData: encodeFunctionData({ abi: tokenAbi, functionName: "name" }),
+      });
+      tokenCalls.push({
+        target: t,
+        callData: encodeFunctionData({ abi: tokenAbi, functionName: "decimals" }),
+      });
     }
     const tokenRes = await aggregate(tokenCalls);
     const tokenRows: Record<string, unknown>[] = [];
@@ -305,9 +351,7 @@ export async function runIndexerOnce(): Promise<IndexerResult> {
     await chunkWrite("tokens", tokenRows, 200, { onConflict: "address", ignoreDuplicates: false });
 
     // reserves upsert: touch existing pools only
-    const reserveRows = poolRows.length > 0
-      ? []
-      : [];
+    const reserveRows = poolRows.length > 0 ? [] : [];
     void reserveRows;
     await chunkWrite(
       "pools",
@@ -318,7 +362,9 @@ export async function runIndexerOnce(): Promise<IndexerResult> {
 
     let swapsIndexed = 0;
     for (let i = 0; i < swapRows.length; i += 400) {
-      const slice = swapRows.slice(i, i + 400).map((r) => ({ ...r, amount0: String(r.amount0), amount1: String(r.amount1) })) as any;
+      const slice = swapRows
+        .slice(i, i + 400)
+        .map((r) => ({ ...r, amount0: String(r.amount0), amount1: String(r.amount1) })) as any;
       const { error } = await supabaseAdmin
         .from("swaps_history")
         .upsert(slice, { onConflict: "tx_hash,log_index", ignoreDuplicates: true });

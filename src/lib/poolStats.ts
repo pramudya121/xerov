@@ -58,9 +58,12 @@ function buildPriceMap(metas: PoolMeta[]): Map<string, bigint> {
 /** Convert a raw token amount (with `decimals`) to a wzkLTC-equivalent (18d). */
 function toWzk(amount: bigint, decimals: number, priceWzk?: bigint): bigint {
   if (!priceWzk || amount === 0n) return 0n;
-  const norm = decimals === 18 ? amount : decimals < 18
-    ? amount * 10n ** BigInt(18 - decimals)
-    : amount / 10n ** BigInt(decimals - 18);
+  const norm =
+    decimals === 18
+      ? amount
+      : decimals < 18
+        ? amount * 10n ** BigInt(18 - decimals)
+        : amount / 10n ** BigInt(decimals - 18);
   return (norm * priceWzk) / ONE;
 }
 
@@ -94,12 +97,20 @@ export function usePoolStats(
           const head = await client.getBlockNumber();
           const lookback = LOOKBACK_24H > MAX_LOOKBACK ? MAX_LOOKBACK : LOOKBACK_24H;
           const from = head > lookback ? head - lookback : 0n;
-          const logs = await client.getLogs({
-            event: SWAP_EVT,
-            address: metas.map((m) => m.pair),
-            fromBlock: from,
-            toBlock: head,
-          });
+          const ranges: { fromBlock: bigint; toBlock: bigint }[] = [];
+          for (let start = from; start <= head; start += 2_500n) {
+            ranges.push({
+              fromBlock: start,
+              toBlock: start + 2_499n > head ? head : start + 2_499n,
+            });
+          }
+          const logs = (
+            await Promise.all(
+              ranges.map((range) =>
+                client.getLogs({ event: SWAP_EVT, address: metas.map((m) => m.pair), ...range }),
+              ),
+            )
+          ).flat();
           const byPair = new Map<string, PoolMeta>();
           for (const m of metas) byPair.set(m.pair.toLowerCase(), m);
           for (const l of logs) {
@@ -110,8 +121,10 @@ export function usePoolStats(
             const a0 = (l.args.amount0In as bigint) + (l.args.amount0Out as bigint);
             const a1 = (l.args.amount1In as bigint) + (l.args.amount1Out as bigint);
             // Sum both sides in wzkLTC then halve to avoid double counting (input+output).
-            const v = (toWzk(a0, m.decimals0, prices.get(m.token0.toLowerCase()))
-              + toWzk(a1, m.decimals1, prices.get(m.token1.toLowerCase()))) / 2n;
+            const v =
+              (toWzk(a0, m.decimals0, prices.get(m.token0.toLowerCase())) +
+                toWzk(a1, m.decimals1, prices.get(m.token1.toLowerCase()))) /
+              2n;
             stat.vol24Wzk += v;
             stat.swaps24 += 1;
           }

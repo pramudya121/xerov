@@ -4,7 +4,7 @@ import { parseAbiItem, type Address } from "viem";
 import { fmt } from "@/lib/format";
 
 const SWAP_EVT = parseAbiItem(
-  "event Swap(address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out, address indexed to)"
+  "event Swap(address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out, address indexed to)",
 );
 
 const LOOKBACK = 30_000n; // recent window (~24h depending on block time)
@@ -21,9 +21,17 @@ export function usePoolVolumes(pairs: Address[]) {
       if (!client) return new Map<string, PoolVolume>();
       const head = await client.getBlockNumber();
       const from = head > LOOKBACK ? head - LOOKBACK : 0n;
-      const logs = await client.getLogs({ event: SWAP_EVT, address: pairs, fromBlock: from, toBlock: head }).catch(() => []);
+      const ranges: { fromBlock: bigint; toBlock: bigint }[] = [];
+      for (let start = from; start <= head; start += 2_500n) {
+        ranges.push({ fromBlock: start, toBlock: start + 2_499n > head ? head : start + 2_499n });
+      }
+      const logs = (
+        await Promise.all(
+          ranges.map((range) => client.getLogs({ event: SWAP_EVT, address: pairs, ...range })),
+        )
+      ).flat();
       const m = new Map<string, PoolVolume>();
-      for (const l of logs as any[]) {
+      for (const l of logs) {
         const key = (l.address as string).toLowerCase();
         const cur = m.get(key) ?? { a0: 0n, a1: 0n, swaps: 0 };
         cur.a0 += (l.args.amount0In as bigint) + (l.args.amount0Out as bigint);
@@ -36,7 +44,19 @@ export function usePoolVolumes(pairs: Address[]) {
   });
 }
 
-export function VolumeBadge({ vol, sym0, sym1, d0, d1 }: { vol?: PoolVolume; sym0?: string; sym1?: string; d0: number; d1: number }) {
+export function VolumeBadge({
+  vol,
+  sym0,
+  sym1,
+  d0,
+  d1,
+}: {
+  vol?: PoolVolume;
+  sym0?: string;
+  sym1?: string;
+  d0: number;
+  d1: number;
+}) {
   if (!vol) return <span className="text-muted-foreground/60">—</span>;
   return (
     <span className="font-mono text-foreground" title={`${vol.swaps} swaps`}>
