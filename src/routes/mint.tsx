@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   useAccount,
@@ -6,6 +6,7 @@ import {
   useSwitchChain,
   useWaitForTransactionReceipt,
   useWriteContract,
+  useSignMessage,
 } from "wagmi";
 import { formatEther, parseEther } from "viem";
 import {
@@ -23,6 +24,8 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { WalletModal } from "@/components/wallet/ConnectButton";
 import { base } from "@/lib/chain";
+import { createPassportProof } from "@/lib/nftClaimProof";
+import { getAdminPassportClaims, recordPassportClaim } from "@/lib/nftClaims.functions";
 
 const passportArt =
   "https://cdn.builder.io/api/v1/image/assets%2F9d3f5d2ab86a4b8d918d0e683ad653ff%2Ff88b966a30dc4eb78440507ab38327a0?format=webp&width=800&height=1200";
@@ -31,6 +34,10 @@ const CONTRACT = "0xAd348989FBe2A3d0daAAbca904261b9408FB9D01" as const;
 const TOKEN_ID = 0n;
 const MAX_SUPPLY = 500n;
 const DISPLAY_PRICE = parseEther("0.0007");
+const NFT_ADMIN_WALLETS = new Set([
+  "0xd0665f8a013231a37f966991cb87924d0e193bc2",
+  "0x30d383f508d6521b73c380af2add4bc585f2e57",
+]);
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as const;
 const EMPTY_PROOF = {
   proof: [] as `0x${string}`[],
@@ -149,7 +156,17 @@ function MintPage() {
   const [walletOpen, setWalletOpen] = useState(false);
   const [txHash, setTxHash] = useState<`0x${string}` | undefined>();
   const [txError, setTxError] = useState("");
+  const [claimSaveState, setClaimSaveState] = useState<"pending" | "saved" | "error" | null>(null);
+  const [adminClaims, setAdminClaims] = useState<Array<{
+    wallet_address: string;
+    quantity: number;
+    claimed_at: string;
+    tx_hash: string;
+    token_id: string;
+  }> | null>(null);
+  const [adminError, setAdminError] = useState("");
   const { address, isConnected, chainId } = useAccount();
+  const { signMessageAsync, isPending: isSigning } = useSignMessage();
   const { switchChain, isPending: isSwitching } = useSwitchChain();
   const { writeContractAsync, isPending: isMinting } = useWriteContract();
   const receipt = useWaitForTransactionReceipt({ chainId: base.id, hash: txHash });
@@ -202,6 +219,7 @@ function MintPage() {
   const price = condition?.[5] ?? DISPLAY_PRICE;
   const currency = condition?.[6]?.toLowerCase() ?? ZERO_ADDRESS;
   const isBase = chainId === base.id;
+  const isNftAdmin = !!address && NFT_ADMIN_WALLETS.has(address.toLowerCase());
   const saleLoaded = !!condition && !activeId.isError;
   const isNativeSale = currency === ZERO_ADDRESS;
   const remaining = cap > minted ? cap - minted : 0n;
@@ -228,6 +246,38 @@ function MintPage() {
   const progress = cap > 0n ? Number((minted * 10_000n) / cap) / 100 : 0;
   const hasAllowlist = !!condition && condition[4] !== `0x${"0".repeat(64)}`;
   const isSoldOut = remaining === 0n;
+
+  useEffect(() => {
+    if (!receipt.isSuccess || !txHash || !address) return;
+    let active = true;
+    setClaimSaveState("pending");
+    void recordPassportClaim({ data: { wallet: address, transactionHash: txHash } })
+      .then((result) => {
+        if (active) setClaimSaveState(result.ok ? "saved" : "error");
+      })
+      .catch(() => {
+        if (active) setClaimSaveState("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [receipt.isSuccess, txHash, address]);
+
+  const loadAdminClaims = async () => {
+    if (!address) return;
+    setAdminError("");
+    const proofMessage = createPassportProof(address, "admin");
+    try {
+      const proofSignature = await signMessageAsync({ message: proofMessage });
+      const result = await getAdminPassportClaims({
+        data: { wallet: address, proofMessage, proofSignature },
+      });
+      if (result.ok) setAdminClaims(result.claims);
+      else setAdminError(result.error);
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : "Wallet authorization failed.");
+    }
+  };
 
   const status = useMemo(() => {
     if (receipt.isSuccess) return "Passport minted successfully";
@@ -534,6 +584,22 @@ function MintPage() {
                   {txError}
                 </p>
               )}
+              {claimSaveState === "pending" && (
+                <p className="mt-3 text-center text-xs text-white/45">
+                  Saving the verified claim record…
+                </p>
+              )}
+              {claimSaveState === "saved" && (
+                <p className="mt-3 text-center text-xs text-emerald-300/80">
+                  Verified original-minter record saved.
+                </p>
+              )}
+              {claimSaveState === "error" && (
+                <p role="alert" className="mt-3 text-center text-xs text-amber-200/75">
+                  Mint confirmed, but the private registry could not save the record. Contact an
+                  administrator.
+                </p>
+              )}
               {(txHash || receipt.isSuccess) && txHash && (
                 <a
                   href={`${base.blockExplorers.default.url}/tx/${txHash}`}
@@ -562,6 +628,80 @@ function MintPage() {
             </div>
           </section>
         </div>
+
+        {isNftAdmin && (
+          <section className="mt-12 rounded-3xl border border-blue-300/15 bg-[#0d1020]/80 p-5 backdrop-blur-xl sm:p-7">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Private Passport registry</h2>
+                <p className="mt-1 text-xs text-white/45">
+                  Visible only after this admin wallet signs an access request.
+                </p>
+              </div>
+              <Button
+                onClick={loadAdminClaims}
+                disabled={isSigning}
+                className="rounded-xl bg-blue-500 text-white hover:bg-blue-400"
+              >
+                {isSigning
+                  ? "Waiting for signature…"
+                  : adminClaims
+                    ? "Refresh private list"
+                    : "Sign to view list"}
+              </Button>
+            </div>
+            {adminError && (
+              <p role="alert" className="mt-4 text-sm text-rose-300">
+                {adminError}
+              </p>
+            )}
+            {adminClaims &&
+              (adminClaims.length ? (
+                <div className="mt-5 overflow-x-auto rounded-xl border border-white/10">
+                  <table className="w-full min-w-[620px] text-left text-xs">
+                    <thead className="bg-white/[0.04] text-white/50">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Original minter</th>
+                        <th className="px-4 py-3 font-medium">Quantity</th>
+                        <th className="px-4 py-3 font-medium">Claimed</th>
+                        <th className="px-4 py-3 font-medium">Transaction</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {adminClaims.map((claim) => (
+                        <tr
+                          key={`${claim.tx_hash}-${claim.wallet_address}`}
+                          className="border-t border-white/[0.06] text-white/75"
+                        >
+                          <td className="px-4 py-3 font-mono">
+                            {claim.wallet_address.slice(0, 8)}…{claim.wallet_address.slice(-6)}
+                          </td>
+                          <td className="px-4 py-3">{claim.quantity}</td>
+                          <td className="px-4 py-3">
+                            {new Date(claim.claimed_at).toLocaleString()}
+                          </td>
+                          <td className="px-4 py-3">
+                            <a
+                              href={`${base.blockExplorers.default.url}/tx/${claim.tx_hash}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-blue-200 hover:text-white"
+                            >
+                              View transaction
+                            </a>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="mt-5 text-sm text-white/50">
+                  No Passport claims have been saved yet.
+                </p>
+              ))}
+          </section>
+        )}
       </div>
 
       <WalletModal open={walletOpen} onClose={() => setWalletOpen(false)} />
