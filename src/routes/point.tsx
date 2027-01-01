@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { useAccount, useReadContract } from "wagmi";
+import { useAccount, useReadContract, useSignMessage } from "wagmi";
+import { supabase } from "@/integrations/supabase/client";
+import { claimDailyPoint as claimDailyPointServer } from "@/lib/point.functions";
 import { base } from "@/lib/chain";
 import { WalletModal } from "@/components/wallet/ConnectButton";
 import { useToast } from "@/components/ui/toaster";
@@ -25,7 +27,6 @@ const BASE_REWARD = 1.25;
 const MULTIPLIER = 1.25;
 const DAILY_REWARD = BASE_REWARD * MULTIPLIER;
 const COOLDOWN = 24 * 60 * 60 * 1000;
-const STORAGE_PREFIX = "orvex.point.preview";
 
 const erc1155Abi = [
   {
@@ -47,25 +48,6 @@ type PointRecord = {
 };
 
 const emptyRecord: PointRecord = { totalPoints: 0, lastClaimAt: null, lastClaimAmount: null };
-
-function readRecord(address?: string): PointRecord {
-  if (!address || typeof window === "undefined") return emptyRecord;
-  try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}.${address.toLowerCase()}`);
-    if (!raw) return emptyRecord;
-    const value = JSON.parse(raw) as Partial<PointRecord>;
-    return {
-      totalPoints:
-        typeof value.totalPoints === "number" && Number.isFinite(value.totalPoints)
-          ? value.totalPoints
-          : 0,
-      lastClaimAt: typeof value.lastClaimAt === "number" ? value.lastClaimAt : null,
-      lastClaimAmount: typeof value.lastClaimAmount === "number" ? value.lastClaimAmount : null,
-    };
-  } catch {
-    return emptyRecord;
-  }
-}
 
 function formatCountdown(milliseconds: number) {
   const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
@@ -89,9 +71,12 @@ export const Route = createFileRoute("/point")({
 
 function PointPage() {
   const { address, isConnected } = useAccount();
+  const { signMessageAsync } = useSignMessage();
   const toast = useToast();
   const [walletOpen, setWalletOpen] = useState(false);
   const [record, setRecord] = useState<PointRecord>(emptyRecord);
+  const [balanceLoading, setBalanceLoading] = useState(false);
+  const [balanceError, setBalanceError] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [claiming, setClaiming] = useState(false);
   const [justClaimed, setJustClaimed] = useState(false);
@@ -105,7 +90,68 @@ function PointPage() {
     query: { enabled: !!address, refetchInterval: 30_000 },
   });
 
-  useEffect(() => setRecord(readRecord(address)), [address]);
+  useEffect(() => {
+    if (!address) {
+      setRecord(emptyRecord);
+      setBalanceLoading(false);
+      setBalanceError(false);
+      return;
+    }
+
+    let active = true;
+    const wallet = address.toLowerCase();
+    setRecord(emptyRecord);
+    setBalanceLoading(true);
+    setBalanceError(false);
+
+    const loadBalance = async () => {
+      const { data, error } = await supabase
+        .from("nft_point_balances")
+        .select("total_points, last_claim_at")
+        .eq("wallet_address", wallet)
+        .maybeSingle();
+      if (!active) return;
+      if (error) {
+        setBalanceError(true);
+      } else {
+        setRecord({
+          totalPoints: data?.total_points ?? 0,
+          lastClaimAt: data?.last_claim_at ? Date.parse(data.last_claim_at) : null,
+          lastClaimAmount: null,
+        });
+      }
+      setBalanceLoading(false);
+    };
+
+    void loadBalance();
+    const channel = supabase
+      .channel(`point-balance:${wallet}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "nft_point_balances",
+          filter: `wallet_address=eq.${wallet}`,
+        },
+        (payload) => {
+          if (!active || payload.eventType === "DELETE") return;
+          const row = payload.new as { total_points: number; last_claim_at: string | null };
+          setRecord({
+            totalPoints: row.total_points,
+            lastClaimAt: row.last_claim_at ? Date.parse(row.last_claim_at) : null,
+            lastClaimAmount: null,
+          });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [address]);
+
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
@@ -114,35 +160,47 @@ function PointPage() {
   const isHolder = ownership.data !== undefined && ownership.data > 0n;
   const nextClaimAt = record.lastClaimAt === null ? null : record.lastClaimAt + COOLDOWN;
   const remaining = nextClaimAt === null ? 0 : Math.max(0, nextClaimAt - now);
-  const canClaim = isConnected && isHolder && !ownership.isError && remaining === 0 && !claiming;
+  const canClaim =
+    isConnected &&
+    isHolder &&
+    !ownership.isError &&
+    !balanceLoading &&
+    !balanceError &&
+    remaining === 0 &&
+    !claiming;
 
-  const claimDailyPoint = () => {
+  const claimDailyPoint = async () => {
     if (!canClaim || !address) return;
     setClaiming(true);
     setJustClaimed(false);
     try {
-      const nextRecord: PointRecord = {
-        totalPoints: Number((record.totalPoints + DAILY_REWARD).toFixed(4)),
-        lastClaimAt: Date.now(),
-        lastClaimAmount: DAILY_REWARD,
-      };
-      localStorage.setItem(
-        `${STORAGE_PREFIX}.${address.toLowerCase()}`,
-        JSON.stringify(nextRecord),
-      );
-      setRecord(nextRecord);
+      const proofMessage = [
+        "ORVEX Point daily claim",
+        `Wallet: ${address.toLowerCase()}`,
+        `Issued At: ${Date.now()}`,
+        `Nonce: ${crypto.randomUUID()}`,
+      ].join("\\n");
+      const proofSignature = await signMessageAsync({ message: proofMessage });
+      const result = await claimDailyPointServer({
+        data: { wallet: address, proofMessage, proofSignature },
+      });
+      if (!result.ok) throw new Error(result.error);
+      setRecord({
+        totalPoints: result.balance.totalPoints,
+        lastClaimAt: Date.parse(result.balance.lastClaimAt),
+        lastClaimAmount: result.balance.lastClaimAmount,
+      });
       setNow(Date.now());
       setJustClaimed(true);
       toast.push({
-        title: "Preview claim successful",
-        description: `${DAILY_REWARD.toFixed(4)} Point ORVEX added on this device. Backend integration is required for real rewards.`,
+        title: "Point saved to Supabase",
+        description: `${DAILY_REWARD.toFixed(4)} Point ORVEX added. Your balance is synced in real time.`,
         type: "success",
       });
-    } catch {
+    } catch (error) {
       toast.push({
-        title: "Claim could not be saved",
-        description:
-          "Browser storage is unavailable. Please check your browser settings and try again.",
+        title: "Point claim failed",
+        description: error instanceof Error ? error.message : "Please try again.",
         type: "error",
       });
     } finally {
@@ -376,9 +434,17 @@ function PointPage() {
                     <Coins className="h-4 w-4 text-blue-300" /> Your Point ORVEX
                   </div>
                   <div className="mt-4 bg-gradient-to-r from-white via-blue-100 to-violet-200 bg-clip-text text-3xl font-semibold tracking-tight text-transparent sm:text-4xl">
-                    {record.totalPoints.toFixed(4)}
+                    {balanceLoading
+                      ? "••••"
+                      : balanceError
+                        ? "Unavailable"
+                        : record.totalPoints.toFixed(4)}
                   </div>
-                  <div className="mt-1 text-xs text-white/40">Total points on this device</div>
+                  <div className="mt-1 text-xs text-white/40">
+                    {balanceError
+                      ? "Could not load your Supabase balance"
+                      : "Total points · synced with Supabase"}
+                  </div>
                 </div>
                 <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-violet-200/15 bg-violet-300/[0.06] text-violet-200/80">
                   <Sparkles className="h-4 w-4" />
@@ -386,7 +452,7 @@ function PointPage() {
               </div>
               <div className="relative mt-5 h-px bg-white/[0.08]" />
               <div className="mt-4 flex items-center justify-between gap-3 text-xs">
-                <span className="text-white/45">Last preview claim</span>
+                <span className="text-white/45">Last claim</span>
                 <span className="text-right text-white/70">
                   {record.lastClaimAt
                     ? new Date(record.lastClaimAt).toLocaleString()
@@ -436,10 +502,10 @@ function PointPage() {
           </aside>
         </div>
 
-        <p className="mx-auto mt-6 max-w-6xl rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3 text-center text-[11px] leading-5 text-white/40">
-          <span className="font-semibold text-blue-200/70">Preview mode.</span> Points and the
-          24-hour cooldown are stored in this browser only. A backend claim API and persistent point
-          ledger are required for real rewards.
+        <p className="mx-auto mt-6 max-w-6xl rounded-xl border border-emerald-200/10 bg-emerald-200/[0.025] px-4 py-3 text-center text-[11px] leading-5 text-white/45">
+          <span className="font-semibold text-emerald-200/75">Supabase connected.</span> Points and
+          the 24-hour cooldown are persisted in the database; balance changes are synchronized with
+          Realtime.
         </p>
       </div>
       <WalletModal open={walletOpen} onClose={() => setWalletOpen(false)} />

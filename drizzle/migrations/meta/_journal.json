@@ -22,6 +22,13 @@
       "when": 1793852722246,
       "tag": "0002_nft_private_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798804635108,
+      "tag": "0003_nft_point_rewards",
+      "breakpoints": true
     }
   ]
 }
