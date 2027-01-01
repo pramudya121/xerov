@@ -13,10 +13,10 @@ const NAV = [
   { to: "/liquidity", label: "Liquidity" },
   { to: "/pools", label: "Pools" },
   { to: "/farm", label: "Farm" },
-  { to: "/point", label: "Point" },
   { to: "/domains", label: "Domains" },
   { to: "/analytics", label: "Analytics" },
   { to: "/portfolio", label: "Portfolio" },
+  { to: "/point", label: "Point" },
   { to: "/mint", label: "NFT Mint" },
   { to: "/faucet", label: "Faucet" },
 ];
