@@ -206,6 +206,66 @@ export type Database = {
         };
         Relationships: [];
       };
+      nft_point_balances: {
+        Row: {
+          last_claim_at: string | null;
+          total_points: number;
+          updated_at: string;
+          wallet_address: string;
+        };
+        Insert: {
+          last_claim_at?: string | null;
+          total_points?: number;
+          updated_at?: string;
+          wallet_address: string;
+        };
+        Update: {
+          last_claim_at?: string | null;
+          total_points?: number;
+          updated_at?: string;
+          wallet_address?: string;
+        };
+        Relationships: [];
+      };
+      nft_point_claims: {
+        Row: {
+          claimed_at: string;
+          id: string;
+          points: number;
+          wallet_address: string;
+        };
+        Insert: {
+          claimed_at?: string;
+          id?: string;
+          points: number;
+          wallet_address: string;
+        };
+        Update: {
+          claimed_at?: string;
+          id?: string;
+          points?: number;
+          wallet_address?: string;
+        };
+        Relationships: [];
+      };
+      nft_point_nonces: {
+        Row: {
+          expires_at: string;
+          nonce: string;
+          wallet_address: string;
+        };
+        Insert: {
+          expires_at: string;
+          nonce: string;
+          wallet_address: string;
+        };
+        Update: {
+          expires_at?: string;
+          nonce?: string;
+          wallet_address?: string;
+        };
+        Relationships: [];
+      };
       nft_claims: {
         Row: {
           block_number: string;
@@ -280,6 +340,15 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      claim_nft_point: {
+        Args: { p_wallet_address: string };
+        Returns: {
+          claim_id: string;
+          last_claim_at: string;
+          points_awarded: number;
+          total_points: number;
+        }[];
+      };
       refresh_token_stats: {
         Args: { p_zklbtc_usd?: number };
         Returns: undefined;
