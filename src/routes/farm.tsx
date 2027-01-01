@@ -1,398 +1,565 @@
-import { useEffect, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
-import { useAccount, useReadContract, useSwitchChain } from "wagmi";
-import { base } from "@/lib/chain";
-import { WalletModal } from "@/components/wallet/ConnectButton";
-import { useToast } from "@/components/ui/toaster";
-import { Button } from "@/components/ui/button";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowRight,
-  Clock3,
-  Coins,
-  ExternalLink,
-  Gem,
-  LoaderCircle,
-  LockKeyhole,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  Wallet,
-} from "lucide-react";
-
-const NFT_CONTRACT = "0xAd348989FBe2A3d0daAAbca904261b9408FB9D01" as const;
-const NFT_TOKEN_ID = 0n;
-const BASE_REWARD = 1.25;
-const MULTIPLIER = 1.25;
-const DAILY_REWARD = BASE_REWARD * MULTIPLIER;
-const COOLDOWN = 24 * 60 * 60 * 1000;
-const STORAGE_PREFIX = "orvex.farmPoint.preview";
-
-const erc1155Abi = [
-  {
-    type: "function",
-    name: "balanceOf",
-    stateMutability: "view",
-    inputs: [
-      { name: "account", type: "address" },
-      { name: "id", type: "uint256" },
-    ],
-    outputs: [{ name: "balance", type: "uint256" }],
-  },
-] as const;
-
-type FarmPointRecord = {
-  totalPoints: number;
-  lastClaimAt: number | null;
-  lastClaimAmount: number | null;
-};
-
-const emptyRecord: FarmPointRecord = {
-  totalPoints: 0,
-  lastClaimAt: null,
-  lastClaimAmount: null,
-};
-
-function readRecord(address?: string): FarmPointRecord {
-  if (!address || typeof window === "undefined") return emptyRecord;
-  try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}.${address.toLowerCase()}`);
-    if (!raw) return emptyRecord;
-    const value = JSON.parse(raw) as Partial<FarmPointRecord>;
-    return {
-      totalPoints:
-        typeof value.totalPoints === "number" && Number.isFinite(value.totalPoints)
-          ? value.totalPoints
-          : 0,
-      lastClaimAt: typeof value.lastClaimAt === "number" ? value.lastClaimAt : null,
-      lastClaimAmount: typeof value.lastClaimAmount === "number" ? value.lastClaimAmount : null,
-    };
-  } catch {
-    return emptyRecord;
-  }
-}
-
-function formatCountdown(milliseconds: number) {
-  const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const remainder = seconds % 60;
-  return [hours, minutes, remainder].map((part) => String(part).padStart(2, "0")).join(":");
-}
+  useAccount,
+  useChainId,
+  useReadContract,
+  useReadContracts,
+  useSwitchChain,
+  useWaitForTransactionReceipt,
+  useWriteContract,
+  useBlockNumber,
+} from "wagmi";
+import { formatUnits, parseUnits } from "viem";
+import { ADDR, explorerAddr, litvm } from "@/lib/chain";
+import { farmAbi } from "@/lib/abis/farm";
+import { erc20Abi } from "@/lib/abis/wzkltc";
+import { findToken } from "@/lib/tokens";
+import { useStakingMeta, TokenIcons, type StakingMeta } from "@/lib/stakingMeta";
+import { useToast } from "@/components/ui/toaster";
 
 export const Route = createFileRoute("/farm")({
-  component: FarmPointPage,
+  component: FarmPage,
   head: () => ({
     meta: [
-      { title: "Farm Point — ORVEX" },
+      { title: "Yield Farming — ORVEX" },
       {
         name: "description",
-        content: "Claim daily ORVEX Farm Points with your Passport NFT on Base.",
+        content: "Stake LP & tokens and earn ORVX rewards every block on LitVM LiteForge.",
       },
+      { property: "og:title", content: "Yield Farming — ORVEX" },
+      {
+        property: "og:description",
+        content: "Stake LP & tokens and earn ORVX rewards every block on LitVM LiteForge.",
+      },
+      { property: "og:url", content: "https://orvexdex.lovable.app/farm" },
     ],
+    links: [{ rel: "canonical", href: "https://orvexdex.lovable.app/farm" }],
   }),
 });
 
-function FarmPointPage() {
-  const { address, isConnected } = useAccount();
-  const { switchChain, isPending: isSwitching } = useSwitchChain();
-  const toast = useToast();
-  const [walletOpen, setWalletOpen] = useState(false);
-  const [record, setRecord] = useState<FarmPointRecord>(emptyRecord);
-  const [now, setNow] = useState(() => Date.now());
-  const [claiming, setClaiming] = useState(false);
+function fmt(n: bigint | undefined, decimals = 18, max = 4) {
+  if (n === undefined) return "—";
+  const s = formatUnits(n, decimals);
+  const [i, d] = s.split(".");
+  return d ? `${i}.${d.slice(0, max)}` : i;
+}
 
-  const ownership = useReadContract({
-    address: NFT_CONTRACT,
-    abi: erc1155Abi,
-    functionName: "balanceOf",
-    args: address ? [address, NFT_TOKEN_ID] : undefined,
-    chainId: base.id,
-    query: { enabled: !!address, refetchInterval: 30_000 },
+function FarmPage() {
+  const { address } = useAccount();
+  const owner = useReadContract({ address: ADDR.farm, abi: farmAbi, functionName: "owner" });
+  const poolLength = useReadContract({
+    address: ADDR.farm,
+    abi: farmAbi,
+    functionName: "poolLength",
   });
+  const rewardPerBlock = useReadContract({
+    address: ADDR.farm,
+    abi: farmAbi,
+    functionName: "rewardPerBlock",
+  });
+  const totalAllocPoint = useReadContract({
+    address: ADDR.farm,
+    abi: farmAbi,
+    functionName: "totalAllocPoint",
+  });
+  const rewardToken = useReadContract({
+    address: ADDR.farm,
+    abi: farmAbi,
+    functionName: "rewardToken",
+  });
+  const startBlock = useReadContract({
+    address: ADDR.farm,
+    abi: farmAbi,
+    functionName: "startBlock",
+  });
+  const block = useBlockNumber({ watch: true });
 
-  useEffect(() => {
-    setRecord(readRecord(address));
-  }, [address]);
+  const isOwner =
+    !!address && !!owner.data && (owner.data as string).toLowerCase() === address.toLowerCase();
 
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
-  }, []);
+  const count = Number(poolLength.data ?? 0n);
+  const pids = useMemo(() => Array.from({ length: count }, (_, i) => i), [count]);
+  const rewardMeta = useStakingMeta(rewardToken.data as `0x${string}` | undefined);
 
-  const isHolder = ownership.data !== undefined && ownership.data > 0n;
-  const nextClaimAt = record.lastClaimAt === null ? null : record.lastClaimAt + COOLDOWN;
-  const remaining = nextClaimAt === null ? 0 : Math.max(0, nextClaimAt - now);
-  const canClaim = isConnected && isHolder && !ownership.isError && remaining === 0 && !claiming;
+  return (
+    <div className="max-w-7xl mx-auto px-4 py-10 space-y-8">
+      {/* HERO */}
+      <section className="relative overflow-hidden rounded-3xl border border-gold/30 glass-strong p-8 md:p-12">
+        <div className="absolute inset-0 bg-gradient-luxe opacity-10 pointer-events-none" />
+        <div className="absolute -top-24 -right-24 h-72 w-72 rounded-full bg-primary/20 blur-3xl animate-pulse-glow" />
+        <div className="relative flex flex-wrap items-end justify-between gap-6">
+          <div>
+            <div className="text-xs uppercase tracking-[0.3em] text-muted-foreground mb-3">
+              ORVEX Farms
+            </div>
+            <h1 className="text-4xl md:text-5xl font-bold tracking-tight">
+              Stake. Earn. <span className="text-gradient-luxe-anim">Compound.</span>
+            </h1>
+            <p className="mt-3 text-muted-foreground max-w-xl">
+              Stake LP tokens or single assets and earn{" "}
+              <strong>{rewardMeta?.symbol ?? "ORVX"}</strong> emitted every block. Real on-chain
+              rewards, transparent allocations, no lockups.
+            </p>
+            <div className="mt-5 flex flex-wrap gap-2">
+              <Link
+                to="/liquidity"
+                className="px-4 py-2 rounded-xl glass border border-gold/30 hover:border-gold text-sm font-medium transition"
+              >
+                Get LP tokens →
+              </Link>
+              {isOwner && (
+                <Link
+                  to="/admin-farm"
+                  className="px-4 py-2 rounded-xl bg-gradient-brand text-primary-foreground text-sm font-semibold shadow-neon hover:scale-[1.02] transition"
+                >
+                  ⚙ Admin Panel
+                </Link>
+              )}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 min-w-[260px]">
+            <Stat label="Pools" value={String(count)} />
+            <Stat
+              label="Reward/block"
+              value={fmt(rewardPerBlock.data as bigint | undefined, rewardMeta?.decimals ?? 18, 4)}
+            />
+            <Stat label="Total Alloc" value={String(totalAllocPoint.data ?? 0n)} />
+            <Stat label="Start Block" value={String(startBlock.data ?? 0n)} />
+          </div>
+        </div>
+      </section>
 
-  const claimDailyPoint = () => {
-    if (!canClaim || !address) return;
-    setClaiming(true);
+      {/* INFO STRIP */}
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2">
+          <span className="h-2 w-2 rounded-full bg-accent animate-pulse" />
+          Current block:{" "}
+          <span className="font-mono text-foreground">{String(block.data ?? "—")}</span>
+        </div>
+        <div className="flex items-center gap-3">
+          <a
+            href={explorerAddr(ADDR.farm)}
+            target="_blank"
+            rel="noreferrer"
+            className="hover:text-primary font-mono"
+          >
+            Farm: {ADDR.farm.slice(0, 6)}…{ADDR.farm.slice(-4)} ↗
+          </a>
+          {rewardToken.data && (
+            <a
+              href={explorerAddr(rewardToken.data as string)}
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-primary font-mono"
+            >
+              Reward: {(rewardToken.data as string).slice(0, 6)}…
+              {(rewardToken.data as string).slice(-4)} ↗
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* POOLS */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-2xl font-bold">Live Pools</h2>
+          <span className="text-xs text-muted-foreground">
+            {count} pool{count === 1 ? "" : "s"}
+          </span>
+        </div>
+        {count === 0 ? (
+          <div className="glass rounded-2xl p-10 text-center text-muted-foreground border border-dashed border-border">
+            <div className="text-4xl mb-3">🌾</div>
+            <p className="font-medium text-foreground">No farm pools yet</p>
+            <p className="text-sm mt-1">
+              The admin hasn&apos;t added any staking pools. Check back soon.
+            </p>
+          </div>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {pids.map((pid) => (
+              <PoolCard
+                key={pid}
+                pid={pid}
+                totalAllocPoint={totalAllocPoint.data as bigint | undefined}
+                rewardPerBlock={rewardPerBlock.data as bigint | undefined}
+                rewardMeta={rewardMeta}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="glass rounded-xl px-3 py-2.5 border border-border">
+      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
+      <div className="font-mono font-semibold text-sm truncate">{value}</div>
+    </div>
+  );
+}
+
+function useEnsureChain() {
+  const toast = useToast();
+  const { address } = useAccount();
+  const chainId = useChainId();
+  const { switchChainAsync } = useSwitchChain();
+  return async () => {
+    if (!address) {
+      toast.push({ title: "Connect wallet first", type: "error" });
+      return false;
+    }
+    if (chainId === litvm.id) return true;
     try {
-      const nextRecord: FarmPointRecord = {
-        totalPoints: Number((record.totalPoints + DAILY_REWARD).toFixed(4)),
-        lastClaimAt: Date.now(),
-        lastClaimAmount: DAILY_REWARD,
-      };
-      localStorage.setItem(
-        `${STORAGE_PREFIX}.${address.toLowerCase()}`,
-        JSON.stringify(nextRecord),
-      );
-      setRecord(nextRecord);
+      await switchChainAsync({ chainId: litvm.id });
+      return true;
+    } catch (error: unknown) {
       toast.push({
-        title: "Preview claim successful",
-        description: `${DAILY_REWARD.toFixed(4)} Point ORVEX added on this device. Connect a backend to issue real points.`,
-        type: "success",
-      });
-    } catch {
-      toast.push({
-        title: "Claim preview could not be saved",
-        description:
-          "Browser storage is unavailable. Please check your browser settings and try again.",
+        title: "Switch network failed",
+        description: error instanceof Error ? error.message : "Please try again.",
         type: "error",
       });
-    } finally {
-      setClaiming(false);
+      return false;
+    }
+  };
+}
+
+function useTx(label: string, onDone?: () => void) {
+  const toast = useToast();
+  const ensure = useEnsureChain();
+  const { writeContractAsync, isPending, reset } = useWriteContract();
+  const [hash, setHash] = useState<`0x${string}` | undefined>();
+  const receipt = useWaitForTransactionReceipt({ hash });
+  useEffect(() => {
+    if (receipt.isSuccess && hash) {
+      toast.push({ title: `${label} confirmed`, type: "success", hash });
+      setHash(undefined);
+      reset();
+      onDone?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [receipt.isSuccess]);
+  const run = async (args: Parameters<typeof writeContractAsync>[0]) => {
+    try {
+      if (!(await ensure())) return;
+      const h = await writeContractAsync(args);
+      setHash(h);
+      toast.push({ title: `${label} submitted`, hash: h });
+      return h;
+    } catch (error: unknown) {
+      toast.push({
+        title: `${label} failed`,
+        description: error instanceof Error ? error.message : "Please try again.",
+        type: "error",
+      });
+    }
+  };
+  return { run, isPending, isMining: receipt.isLoading };
+}
+
+function PoolCard({
+  pid,
+  totalAllocPoint,
+  rewardPerBlock,
+  rewardMeta,
+}: {
+  pid: number;
+  totalAllocPoint?: bigint;
+  rewardPerBlock?: bigint;
+  rewardMeta?: StakingMeta;
+}) {
+  const { address } = useAccount();
+  const pool = useReadContract({
+    address: ADDR.farm,
+    abi: farmAbi,
+    functionName: "poolInfo",
+    args: [BigInt(pid)],
+  });
+  const stakingToken = pool.data?.[0] as `0x${string}` | undefined;
+  const allocPoint = pool.data?.[1] as bigint | undefined;
+  const totalStaked = pool.data?.[4] as bigint | undefined;
+  const meta = useStakingMeta(stakingToken);
+
+  const user = useReadContract({
+    address: ADDR.farm,
+    abi: farmAbi,
+    functionName: "userInfo",
+    args: address ? [BigInt(pid), address] : undefined,
+    query: { enabled: !!address, refetchInterval: 8000 },
+  });
+  const staked = user.data?.[0] as bigint | undefined;
+  const pending = useReadContract({
+    address: ADDR.farm,
+    abi: farmAbi,
+    functionName: "pendingReward",
+    args: address ? [BigInt(pid), address] : undefined,
+    query: { enabled: !!address, refetchInterval: 5000 },
+  });
+  const balance = useReadContract({
+    address: stakingToken,
+    abi: erc20Abi,
+    functionName: "balanceOf",
+    args: address ? [address] : undefined,
+    query: { enabled: !!address && !!stakingToken, refetchInterval: 10000 },
+  });
+  const allowance = useReadContract({
+    address: stakingToken,
+    abi: erc20Abi,
+    functionName: "allowance",
+    args: address && stakingToken ? [address, ADDR.farm] : undefined,
+    query: { enabled: !!address && !!stakingToken },
+  });
+
+  const refresh = () => {
+    user.refetch();
+    pending.refetch();
+    balance.refetch();
+    allowance.refetch();
+    pool.refetch();
+  };
+
+  const approveTx = useTx("Approve", refresh);
+  const depositTx = useTx("Stake", refresh);
+  const withdrawTx = useTx("Unstake", refresh);
+  const claimTx = useTx("Claim", refresh);
+  const emergencyTx = useTx("Emergency withdraw", refresh);
+
+  const [tab, setTab] = useState<"stake" | "unstake">("stake");
+  const [amount, setAmount] = useState("");
+  const dec = meta?.decimals ?? 18;
+  const rewardDec = rewardMeta?.decimals ?? 18;
+
+  const allocShare =
+    allocPoint && totalAllocPoint && totalAllocPoint > 0n
+      ? Number((allocPoint * 10000n) / totalAllocPoint) / 100
+      : 0;
+  const poolRewardPerBlock =
+    allocPoint && totalAllocPoint && totalAllocPoint > 0n && rewardPerBlock
+      ? (rewardPerBlock * allocPoint) / totalAllocPoint
+      : 0n;
+
+  const needsApprove = (() => {
+    if (!amount || tab !== "stake") return false;
+    try {
+      const wei = parseUnits(amount, dec);
+      return !allowance.data || (allowance.data as bigint) < wei;
+    } catch {
+      return false;
+    }
+  })();
+
+  const onMax = () => {
+    if (tab === "stake" && balance.data !== undefined)
+      setAmount(formatUnits(balance.data as bigint, dec));
+    else if (tab === "unstake" && staked !== undefined) setAmount(formatUnits(staked, dec));
+  };
+
+  const onSubmit = async () => {
+    if (!amount) return;
+    let wei: bigint;
+    try {
+      wei = parseUnits(amount, dec);
+    } catch {
+      return;
+    }
+    if (wei <= 0n) return;
+    if (tab === "stake") {
+      if (needsApprove) {
+        await approveTx.run({
+          address: stakingToken!,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [ADDR.farm, wei],
+        });
+        return;
+      }
+      await depositTx.run({
+        address: ADDR.farm,
+        abi: farmAbi,
+        functionName: "deposit",
+        args: [BigInt(pid), wei],
+      });
+      setAmount("");
+    } else {
+      await withdrawTx.run({
+        address: ADDR.farm,
+        abi: farmAbi,
+        functionName: "withdraw",
+        args: [BigInt(pid), wei],
+      });
+      setAmount("");
     }
   };
 
-  return (
-    <div className="relative isolate min-h-[calc(100vh-8rem)] overflow-hidden px-4 py-10 sm:px-6 sm:py-14">
-      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-        <div className="absolute -left-40 top-12 h-96 w-96 rounded-full bg-blue-600/15 blur-[120px]" />
-        <div className="absolute -right-36 top-48 h-96 w-96 rounded-full bg-violet-600/20 blur-[130px]" />
-        <div className="absolute inset-0 bg-[linear-gradient(rgba(112,146,255,0.035)_1px,transparent_1px),linear-gradient(90deg,rgba(112,146,255,0.035)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:linear-gradient(to_bottom,black,transparent_80%)]" />
-      </div>
+  const busy =
+    approveTx.isPending ||
+    approveTx.isMining ||
+    depositTx.isPending ||
+    depositTx.isMining ||
+    withdrawTx.isPending ||
+    withdrawTx.isMining;
 
-      <div className="mx-auto max-w-6xl">
-        <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
-          <div className="inline-flex items-center gap-2 rounded-full border border-blue-300/15 bg-blue-400/[0.06] px-3 py-1.5 text-xs font-medium text-blue-100/80">
-            <span className="h-2 w-2 rounded-full bg-blue-400 shadow-[0_0_12px_#60a5fa]" />
-            Base Network
-          </div>
-          {isConnected ? (
-            <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-2 font-mono text-xs text-white/70">
-              <Wallet className="h-3.5 w-3.5 text-blue-300" />
-              {address?.slice(0, 6)}…{address?.slice(-4)}
+  return (
+    <div className="group relative glass-strong rounded-2xl border border-border hover:border-gold/40 transition overflow-hidden">
+      <div className="absolute inset-x-0 top-0 h-px bg-gradient-luxe opacity-60" />
+      <div className="p-5 space-y-4">
+        <header className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <TokenIcons meta={meta} size={40} />
+            <div>
+              <div className="font-bold text-lg leading-tight">{meta?.symbol ?? "…"}</div>
+              <div className="text-[11px] text-muted-foreground font-mono">PID #{pid}</div>
             </div>
-          ) : (
-            <Button
-              onClick={() => setWalletOpen(true)}
-              className="rounded-full bg-white text-slate-950 hover:bg-blue-100"
-            >
-              <Wallet className="mr-2 h-4 w-4" />
-              Connect wallet
-            </Button>
-          )}
+          </div>
+          <div className="text-right">
+            <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Alloc</div>
+            <div className="font-mono font-semibold text-accent">{allocShare.toFixed(2)}%</div>
+          </div>
         </header>
 
-        <section className="mb-10 text-center">
-          <div className="mb-3 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.25em] text-blue-200/70">
-            <Sparkles className="h-4 w-4" />
-            Your daily onchain ritual
-          </div>
-          <h1 className="text-4xl font-semibold tracking-[-0.04em] text-white sm:text-6xl">
-            Farm{" "}
-            <span className="bg-gradient-to-r from-blue-300 via-indigo-300 to-violet-300 bg-clip-text text-transparent">
-              Point
-            </span>
-          </h1>
-          <p className="mx-auto mt-4 max-w-xl text-sm leading-6 text-white/55 sm:text-base">
-            Hold an ORVEX Passport to unlock your daily Point ORVEX reward on Base.
-          </p>
-        </section>
-
-        <div className="mx-auto grid max-w-5xl items-start gap-5 lg:grid-cols-[1.15fr_0.85fr]">
-          <section className="relative overflow-hidden rounded-[2rem] border border-blue-300/15 bg-[#0d1020]/90 p-5 shadow-[0_24px_90px_-40px_rgba(76,105,255,.55)] backdrop-blur-xl sm:p-8">
-            <div
-              aria-hidden
-              className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-violet-500/15 blur-[90px]"
-            />
-            <div className="relative">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <div className="text-xs font-medium uppercase tracking-[0.16em] text-white/45">
-                    Daily reward
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <span className="text-4xl font-semibold tracking-tight text-white sm:text-5xl">
-                      {DAILY_REWARD.toFixed(4)}
-                    </span>
-                    <span className="text-sm font-medium text-blue-200/75">Point ORVEX</span>
-                  </div>
-                  <div className="mt-2 text-xs text-white/40">
-                    {BASE_REWARD.toFixed(2)} base points <span className="text-white/25">×</span>{" "}
-                    {MULTIPLIER.toFixed(2)}x holder multiplier
-                  </div>
-                </div>
-                <div className="grid h-14 w-14 place-items-center rounded-2xl border border-blue-300/20 bg-blue-400/[0.08] text-blue-200 shadow-[0_0_32px_-12px_rgba(96,165,250,.7)]">
-                  <Coins className="h-7 w-7" />
-                </div>
-              </div>
-
-              <div className="my-7 h-px bg-white/[0.08]" />
-
-              {!isConnected ? (
-                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-5 text-center sm:p-7">
-                  <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-white/[0.06] text-white/60">
-                    <Wallet className="h-5 w-5" />
-                  </div>
-                  <h2 className="mt-4 text-lg font-semibold text-white">Connect your wallet</h2>
-                  <p className="mt-2 text-sm text-white/50">
-                    Connect to check your ORVEX Passport and unlock Farm Point.
-                  </p>
-                  <Button
-                    onClick={() => setWalletOpen(true)}
-                    className="mt-5 h-11 w-full rounded-xl bg-gradient-to-r from-blue-500 to-violet-500 text-white hover:brightness-110 sm:w-auto sm:px-8"
-                  >
-                    Connect wallet <ArrowRight className="ml-1 h-4 w-4" />
-                  </Button>
-                </div>
-              ) : ownership.isLoading ? (
-                <div
-                  role="status"
-                  className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-6 text-center"
-                >
-                  <LoaderCircle className="mx-auto h-6 w-6 animate-spin text-blue-300" />
-                  <p className="mt-3 text-sm text-white/65">Checking Passport ownership on Base…</p>
-                </div>
-              ) : ownership.isError ? (
-                <div className="rounded-2xl border border-rose-300/15 bg-rose-400/[0.04] p-5 text-center">
-                  <p className="font-semibold text-white">Could not verify NFT ownership</p>
-                  <p className="mt-2 text-sm text-white/50">
-                    Base network could not be reached. Your claim stays locked until ownership is
-                    verified.
-                  </p>
-                  <Button
-                    variant="outline"
-                    onClick={() => ownership.refetch()}
-                    className="mt-4 rounded-xl border-white/10 bg-white/[0.04] text-white hover:bg-white/10"
-                  >
-                    <RefreshCw className="mr-2 h-4 w-4" /> Try again
-                  </Button>
-                </div>
-              ) : !isHolder ? (
-                <div className="rounded-2xl border border-amber-200/15 bg-amber-300/[0.035] p-5 text-center sm:p-7">
-                  <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-amber-200/15 bg-amber-100/[0.06] text-amber-100/80">
-                    <LockKeyhole className="h-5 w-5" />
-                  </div>
-                  <h2 className="mt-4 text-lg font-semibold text-white">NFT Required</h2>
-                  <p className="mt-2 text-sm text-white/55">
-                    You need to hold the NFT to access Farm Point
-                  </p>
-                  <Button
-                    disabled
-                    className="mt-5 h-11 w-full rounded-xl bg-white/[0.08] text-white/40 sm:w-auto sm:px-8"
-                  >
-                    <LockKeyhole className="mr-2 h-4 w-4" /> Claim locked
-                  </Button>
-                </div>
-              ) : (
-                <div className="rounded-2xl border border-emerald-300/15 bg-emerald-300/[0.035] p-5 sm:p-6">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="inline-flex items-center gap-2 rounded-full border border-emerald-300/20 bg-emerald-300/[0.08] px-3 py-1.5 text-xs font-semibold text-emerald-200">
-                      <ShieldCheck className="h-4 w-4" /> NFT Holder
-                    </div>
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-blue-300/15 bg-blue-300/[0.06] px-3 py-1.5 text-xs font-semibold text-blue-200">
-                      <Gem className="h-3.5 w-3.5" /> {MULTIPLIER.toFixed(2)}x multiplier
-                    </div>
-                  </div>
-                  <Button
-                    onClick={claimDailyPoint}
-                    disabled={!canClaim}
-                    className="mt-5 h-12 w-full rounded-xl bg-gradient-to-r from-blue-500 to-violet-500 text-sm font-semibold text-white shadow-[0_8px_28px_-12px_rgba(94,106,255,.9)] transition hover:scale-[1.01] hover:brightness-110 disabled:scale-100 disabled:opacity-45"
-                  >
-                    {claiming ? (
-                      <LoaderCircle className="mr-2 h-4 w-4 animate-spin" />
-                    ) : remaining > 0 ? (
-                      <Clock3 className="mr-2 h-4 w-4" />
-                    ) : (
-                      <Sparkles className="mr-2 h-4 w-4" />
-                    )}
-                    {remaining > 0
-                      ? "Claim available in " + formatCountdown(remaining)
-                      : claiming
-                        ? "Saving preview claim…"
-                        : "Claim Daily Point"}
-                  </Button>
-                  <div className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-white/35">
-                    <Clock3 className="h-3.5 w-3.5" />
-                    {remaining > 0
-                      ? `Next claim in ${formatCountdown(remaining)}`
-                      : "One claim every 24 hours"}
-                  </div>
-                </div>
-              )}
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className="rounded-lg bg-surface-2/50 px-3 py-2">
+            <div className="text-muted-foreground text-[10px] uppercase">TVL (staked)</div>
+            <div className="font-mono font-semibold">
+              {fmt(totalStaked, dec)} {meta?.isLP ? "LP" : meta?.symbol}
             </div>
-          </section>
-
-          <aside className="space-y-4">
-            <section className="rounded-[1.75rem] border border-white/10 bg-[#0d1020]/80 p-5 backdrop-blur-xl sm:p-6">
-              <div className="flex items-center gap-2 text-sm font-medium text-white/70">
-                <Coins className="h-4 w-4 text-blue-300" /> Your Point ORVEX
-              </div>
-              <div className="mt-4 text-3xl font-semibold tracking-tight text-white">
-                {record.totalPoints.toFixed(4)}
-              </div>
-              <div className="mt-1 text-xs text-white/40">Total points on this device</div>
-              <div className="mt-5 h-px bg-white/[0.08]" />
-              <div className="mt-4 flex items-center justify-between gap-3 text-xs">
-                <span className="text-white/45">Last preview claim</span>
-                <span className="text-right text-white/70">
-                  {record.lastClaimAt
-                    ? new Date(record.lastClaimAt).toLocaleString()
-                    : "No claims yet"}
-                </span>
-              </div>
-              {record.lastClaimAmount !== null && (
-                <div className="mt-2 flex items-center justify-between text-xs">
-                  <span className="text-white/45">Last reward</span>
-                  <span className="font-mono text-emerald-200">
-                    +{record.lastClaimAmount.toFixed(4)}
-                  </span>
-                </div>
-              )}
-            </section>
-
-            <section className="rounded-[1.75rem] border border-white/10 bg-[#0d1020]/80 p-5 backdrop-blur-xl sm:p-6">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-sm font-medium text-white/70">
-                  <Gem className="h-4 w-4 text-violet-300" /> Passport check
-                </div>
-                <span
-                  className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${!isConnected ? "bg-white/[0.06] text-white/45" : ownership.isLoading ? "bg-blue-300/10 text-blue-200" : ownership.isError ? "bg-rose-300/10 text-rose-200" : isHolder ? "bg-emerald-300/10 text-emerald-200" : "bg-amber-300/10 text-amber-100"}`}
-                >
-                  {!isConnected
-                    ? "Not connected"
-                    : ownership.isLoading
-                      ? "Checking"
-                      : ownership.isError
-                        ? "Unavailable"
-                        : isHolder
-                          ? "Holder verified"
-                          : "NFT Required"}
-                </span>
-              </div>
-              <p className="mt-3 break-all font-mono text-[11px] text-white/40">{NFT_CONTRACT}</p>
-              <p className="mt-2 text-xs text-white/40">ORVEX Passport · Base · Token ID 0</p>
-              <a
-                href={`${base.blockExplorers.default.url}/token/${NFT_CONTRACT}?a=${NFT_TOKEN_ID}`}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-4 inline-flex items-center gap-1.5 text-xs text-blue-200/75 transition hover:text-white"
-              >
-                View collection <ExternalLink className="h-3 w-3" />
-              </a>
-            </section>
-          </aside>
+          </div>
+          <div className="rounded-lg bg-surface-2/50 px-3 py-2">
+            <div className="text-muted-foreground text-[10px] uppercase">Emission</div>
+            <div className="font-mono font-semibold">
+              {fmt(poolRewardPerBlock, rewardDec, 6)} /blk
+            </div>
+          </div>
         </div>
 
-        <p className="mx-auto mt-6 max-w-5xl rounded-xl border border-amber-200/10 bg-amber-200/[0.025] px-4 py-3 text-center text-[11px] leading-5 text-amber-100/55">
-          Preview mode: points and the 24-hour cooldown are stored in this browser only. Connect a
-          backend claim API and persistent point ledger before issuing real rewards.
-        </p>
-      </div>
+        {/* Pending reward */}
+        <div className="rounded-xl border border-gold/30 bg-gradient-to-br from-primary/10 to-accent/5 p-3 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+              Pending {rewardMeta?.symbol ?? "reward"}
+            </div>
+            <div className="font-mono font-bold text-lg text-gradient-luxe-anim">
+              {fmt(pending.data as bigint | undefined, rewardDec, 6)}
+            </div>
+          </div>
+          <button
+            disabled={
+              !address ||
+              claimTx.isPending ||
+              claimTx.isMining ||
+              !((pending.data as bigint | undefined) ?? 0n)
+            }
+            onClick={() =>
+              claimTx.run({
+                address: ADDR.farm,
+                abi: farmAbi,
+                functionName: "claimReward",
+                args: [BigInt(pid)],
+              })
+            }
+            className="px-4 py-2 rounded-lg bg-gradient-brand text-primary-foreground text-sm font-semibold disabled:opacity-40 hover:scale-[1.02] transition"
+          >
+            {claimTx.isPending || claimTx.isMining ? "…" : "Harvest"}
+          </button>
+        </div>
 
-      <WalletModal open={walletOpen} onClose={() => setWalletOpen(false)} />
+        {/* Your stake */}
+        <div className="text-xs flex justify-between text-muted-foreground">
+          <span>Your stake</span>
+          <span className="font-mono text-foreground">{fmt(staked, dec)}</span>
+        </div>
+
+        {/* Stake/unstake tabs */}
+        <div className="flex rounded-lg bg-surface-2 p-1 text-xs font-medium">
+          <button
+            onClick={() => {
+              setTab("stake");
+              setAmount("");
+            }}
+            className={`flex-1 py-1.5 rounded-md transition ${tab === "stake" ? "bg-gradient-brand text-primary-foreground" : "text-muted-foreground"}`}
+          >
+            Stake
+          </button>
+          <button
+            onClick={() => {
+              setTab("unstake");
+              setAmount("");
+            }}
+            className={`flex-1 py-1.5 rounded-md transition ${tab === "unstake" ? "bg-gradient-brand text-primary-foreground" : "text-muted-foreground"}`}
+          >
+            Unstake
+          </button>
+        </div>
+
+        <div className="relative">
+          <input
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder="0.0"
+            inputMode="decimal"
+            className="w-full bg-surface-2 rounded-xl px-3 py-2.5 pr-16 outline-none border border-border focus:border-primary font-mono"
+          />
+          <button
+            onClick={onMax}
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] px-2 py-1 rounded bg-primary/20 text-primary font-bold hover:bg-primary/30 transition"
+          >
+            MAX
+          </button>
+        </div>
+        <div className="text-[10px] text-muted-foreground flex justify-between">
+          <span>
+            Balance:{" "}
+            <span className="font-mono">{fmt(balance.data as bigint | undefined, dec)}</span>
+          </span>
+          {tab === "stake" && allowance.data !== undefined && (
+            <span>
+              Allow:{" "}
+              <span className="font-mono">
+                {(allowance.data as bigint) > 10n ** 30n ? "∞" : fmt(allowance.data as bigint, dec)}
+              </span>
+            </span>
+          )}
+        </div>
+
+        <button
+          onClick={onSubmit}
+          disabled={!address || busy || !amount}
+          className="w-full py-2.5 rounded-xl bg-gradient-brand text-primary-foreground font-semibold shadow-neon disabled:opacity-40 hover:scale-[1.01] transition"
+        >
+          {!address
+            ? "Connect wallet"
+            : busy
+              ? "Processing…"
+              : tab === "stake"
+                ? needsApprove
+                  ? `Approve ${meta?.symbol ?? "token"}`
+                  : "Stake"
+                : "Unstake"}
+        </button>
+
+        {!!staked && staked > 0n && (
+          <button
+            onClick={() => {
+              if (confirm("Emergency withdraw forfeits pending rewards. Continue?")) {
+                emergencyTx.run({
+                  address: ADDR.farm,
+                  abi: farmAbi,
+                  functionName: "emergencyWithdraw",
+                  args: [BigInt(pid)],
+                });
+              }
+            }}
+            disabled={emergencyTx.isPending || emergencyTx.isMining}
+            className="w-full text-[11px] text-destructive hover:underline disabled:opacity-40"
+          >
+            Emergency withdraw (forfeit rewards)
+          </button>
+        )}
+      </div>
     </div>
   );
 }
