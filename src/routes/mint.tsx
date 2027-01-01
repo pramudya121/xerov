@@ -39,6 +39,7 @@ const NFT_ADMIN_WALLETS = new Set([
   "0x30d383f508d6521b73c380af2add4bc585f2e57",
 ]);
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as const;
+const NATIVE_TOKEN = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" as const;
 const EMPTY_PROOF = {
   proof: [] as `0x${string}`[],
   quantityLimitPerWallet: 0n,
@@ -130,17 +131,6 @@ const mintAbi = [
   },
 ] as const;
 
-type ClaimCondition = readonly [
-  bigint,
-  bigint,
-  bigint,
-  bigint,
-  `0x${string}`,
-  bigint,
-  `0x${string}`,
-  string,
-];
-
 export const Route = createFileRoute("/mint")({
   component: MintPage,
   head: () => ({
@@ -187,7 +177,7 @@ function MintPage() {
     chainId: base.id,
     query: { enabled: activeId.data !== undefined, refetchInterval: 20_000 },
   });
-  const condition = conditionQuery.data as ClaimCondition | undefined;
+  const condition = conditionQuery.data;
   const supply = useReadContract({
     address: CONTRACT,
     abi: mintAbi,
@@ -216,14 +206,16 @@ function MintPage() {
   const cap = onchainCap.data && onchainCap.data > 0n ? onchainCap.data : MAX_SUPPLY;
   const minted = supply.data ?? 0n;
   const supplyLoaded = supply.data !== undefined;
-  const price = condition?.[5] ?? DISPLAY_PRICE;
-  const currency = condition?.[6]?.toLowerCase() ?? ZERO_ADDRESS;
+  const price = condition?.pricePerToken ?? DISPLAY_PRICE;
+  const currency = condition?.currency.toLowerCase();
   const isBase = chainId === base.id;
   const isNftAdmin = !!address && NFT_ADMIN_WALLETS.has(address.toLowerCase());
-  const saleLoaded = !!condition && !activeId.isError;
-  const isNativeSale = currency === ZERO_ADDRESS;
+  const saleLoaded = !!condition && !activeId.isError && !conditionQuery.isError;
+  const saleLoading =
+    activeId.isLoading || (activeId.data !== undefined && conditionQuery.isLoading);
+  const isNativeSale = currency === NATIVE_TOKEN;
   const remaining = cap > minted ? cap - minted : 0n;
-  const walletLimit = condition?.[3] ?? 0n;
+  const walletLimit = condition?.quantityLimitPerWallet ?? 0n;
   const walletRemaining =
     walletLimit > 0n && walletClaimed.data !== undefined
       ? walletLimit > walletClaimed.data
@@ -231,11 +223,11 @@ function MintPage() {
         : 0n
       : 5n;
   const walletLimitLoaded = walletLimit === 0n || walletClaimed.data !== undefined;
-  const saleStarted = !!condition && condition[0] * 1000n <= BigInt(Date.now());
+  const saleStarted = !!condition && condition.startTimestamp * 1000n <= BigInt(Date.now());
   const phaseRemaining =
-    condition && condition[1] > 0n
-      ? condition[1] > condition[2]
-        ? condition[1] - condition[2]
+    condition && condition.maxClaimableSupply > 0n
+      ? condition.maxClaimableSupply > condition.supplyClaimed
+        ? condition.maxClaimableSupply - condition.supplyClaimed
         : 0n
       : 5n;
   const maxSelectable = [5n, remaining, walletRemaining, phaseRemaining].reduce(
@@ -244,7 +236,7 @@ function MintPage() {
   );
   const totalPrice = price * quantity;
   const progress = cap > 0n ? Number((minted * 10_000n) / cap) / 100 : 0;
-  const hasAllowlist = !!condition && condition[4] !== `0x${"0".repeat(64)}`;
+  const hasAllowlist = !!condition && condition.merkleRoot !== `0x${"0".repeat(64)}`;
   const isSoldOut = remaining === 0n;
 
   useEffect(() => {
@@ -305,7 +297,7 @@ function MintPage() {
         address: CONTRACT,
         abi: mintAbi,
         functionName: "claim",
-        args: [address, TOKEN_ID, quantity, ZERO_ADDRESS, price, EMPTY_PROOF, "0x"],
+        args: [address, TOKEN_ID, quantity, condition.currency, price, EMPTY_PROOF, "0x"],
         chainId: base.id,
         value: totalPrice,
       });
@@ -434,8 +426,12 @@ function MintPage() {
                     Mint price
                   </div>
                   <div className="mt-1 text-3xl font-semibold tracking-tight text-white">
-                    {formatEther(price)}{" "}
-                    <span className="text-lg text-white/55">{isNativeSale ? "ETH" : "ERC-20"}</span>
+                    {saleLoaded ? formatEther(price) : "—"}{" "}
+                    {saleLoaded && (
+                      <span className="text-lg text-white/55">
+                        {isNativeSale ? "ETH" : "ERC-20"}
+                      </span>
+                    )}
                   </div>
                   <div className="mt-1 text-xs text-white/40">per passport · plus network gas</div>
                 </div>
@@ -501,7 +497,9 @@ function MintPage() {
               <div className="my-5 h-px bg-white/[0.08]" />
               <div className="mb-4 flex items-center justify-between text-sm">
                 <span className="text-white/50">Total</span>
-                <span className="font-semibold text-white">{formatEther(totalPrice)} ETH</span>
+                <span className="font-semibold text-white">
+                  {saleLoaded && isNativeSale ? `${formatEther(totalPrice)} ETH` : "—"}
+                </span>
               </div>
 
               {!isConnected ? (
@@ -535,17 +533,19 @@ function MintPage() {
                   )}
                   {isSoldOut
                     ? "Sold out"
-                    : !saleLoaded
-                      ? "Sale unavailable"
-                      : !saleStarted
-                        ? "Sale not live"
-                        : hasAllowlist
-                          ? "Allowlist required"
-                          : !isNativeSale
-                            ? "ETH mint unavailable"
-                            : isMinting || receipt.isLoading
-                              ? "Minting…"
-                              : `Mint ${quantity.toString()} for ${formatEther(totalPrice)} ETH`}
+                    : saleLoading
+                      ? "Loading sale…"
+                      : !saleLoaded
+                        ? "Sale unavailable"
+                        : !saleStarted
+                          ? "Sale not live"
+                          : hasAllowlist
+                            ? "Allowlist required"
+                            : !isNativeSale
+                              ? "ETH mint unavailable"
+                              : isMinting || receipt.isLoading
+                                ? "Minting…"
+                                : `Mint ${quantity.toString()} for ${formatEther(totalPrice)} ETH`}
                 </Button>
               )}
 
@@ -553,9 +553,10 @@ function MintPage() {
                 <Clock3 className="h-3.5 w-3.5" />
                 Mint is confirmed by your wallet on Base
               </div>
-              {!saleLoaded && (
+              {!saleLoaded && !saleLoading && (
                 <p className="mt-3 text-center text-xs text-amber-200/75">
-                  No active public claim condition was found for this collection.
+                  Sale details could not be loaded. The sale may be inactive or the Base network may
+                  be unavailable. Please try again.
                 </p>
               )}
               {saleLoaded && !saleStarted && (
