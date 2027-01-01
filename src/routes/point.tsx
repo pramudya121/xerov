@@ -153,8 +153,8 @@ function PointPage() {
   return (
     <div className="relative isolate min-h-[calc(100vh-8rem)] overflow-hidden px-4 py-10 sm:px-6 sm:py-14">
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-        <div className="absolute -left-40 top-12 h-96 w-96 rounded-full bg-blue-600/15 blur-[120px]" />
-        <div className="absolute -right-36 top-48 h-96 w-96 rounded-full bg-violet-600/20 blur-[130px]" />
+        <div className="animate-aurora absolute -left-40 top-12 h-96 w-96 rounded-full bg-blue-600/15 blur-[120px]" />
+        <div className="animate-aurora-2 absolute -right-36 top-48 h-96 w-96 rounded-full bg-violet-600/20 blur-[130px]" />
         <div className="absolute inset-0 bg-[linear-gradient(rgba(112,146,255,0.035)_1px,transparent_1px),linear-gradient(90deg,rgba(112,146,255,0.035)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:linear-gradient(to_bottom,black,transparent_80%)]" />
       </div>
 
@@ -179,37 +179,85 @@ function PointPage() {
           )}
         </header>
 
-        <section className="mb-10 text-center">
-          <div className="mb-3 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.25em] text-blue-200/70">
-            <Sparkles className="h-4 w-4" /> Your daily onchain ritual
+        <section className="relative mb-7 overflow-hidden rounded-[2rem] border border-white/[0.09] bg-[#0b1020]/80 px-6 py-8 shadow-[0_30px_100px_-60px_rgba(99,102,241,.55)] backdrop-blur-xl sm:px-10 sm:py-11">
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_15%_0%,rgba(59,130,246,.14),transparent_55%),radial-gradient(ellipse_at_85%_100%,rgba(139,92,246,.13),transparent_48%)]"
+          />
+          <div className="relative grid items-center gap-7 md:grid-cols-[1fr_auto]">
+            <div>
+              <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-blue-300/15 bg-blue-300/[0.06] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-blue-100/75">
+                <Sparkles className="h-3.5 w-3.5" /> ORVEX rewards protocol
+              </div>
+              <h1 className="text-4xl font-semibold leading-[0.98] tracking-[-0.055em] text-white sm:text-6xl">
+                Earn your{" "}
+                <span className="bg-gradient-to-r from-blue-300 via-indigo-300 to-violet-300 bg-clip-text text-transparent">
+                  place.
+                </span>
+                <br />
+                <span className="mt-1 inline-block text-white/90">Collect Point.</span>
+              </h1>
+              <p className="mt-4 max-w-xl text-sm leading-6 text-white/50 sm:text-base">
+                A daily reward for the people building the ORVEX universe. Hold your Passport, claim
+                your points, and keep moving forward.
+              </p>
+              <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] font-medium text-white/45">
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-300/75" /> Passport gated
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock3 className="h-3.5 w-3.5 text-blue-300/75" /> Daily rewards
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Gem className="h-3.5 w-3.5 text-violet-300/75" /> Built on Base
+                </span>
+              </div>
+            </div>
+            <div
+              aria-hidden
+              className="relative mx-auto hidden h-48 w-48 place-items-center sm:grid lg:mr-8"
+            >
+              <div className="absolute inset-1 rounded-full border border-blue-200/10" />
+              <div className="animate-spin-slow absolute inset-4 rounded-full border border-dashed border-violet-200/25" />
+              <div className="absolute inset-9 rounded-full border border-blue-200/15 bg-blue-300/[0.025]" />
+              <div className="relative grid h-24 w-24 place-items-center rounded-[1.8rem] border border-blue-200/20 bg-gradient-to-br from-blue-400/20 via-indigo-400/10 to-violet-400/20 text-blue-100 shadow-[0_0_55px_-15px_rgba(96,165,250,.6)]">
+                <Gem className="h-10 w-10 drop-shadow-[0_0_12px_rgba(147,197,253,.75)]" />
+              </div>
+              <span className="absolute right-5 top-5 h-2 w-2 rounded-full bg-blue-200 shadow-[0_0_12px_#93c5fd]" />
+              <span className="absolute bottom-7 left-4 h-1.5 w-1.5 rounded-full bg-violet-200 shadow-[0_0_10px_#c4b5fd]" />
+            </div>
           </div>
-          <h1 className="text-4xl font-semibold tracking-[-0.04em] text-white sm:text-6xl">
-            ORVEX{" "}
-            <span className="bg-gradient-to-r from-blue-300 via-indigo-300 to-violet-300 bg-clip-text text-transparent">
-              Point
-            </span>
-          </h1>
-          <p className="mx-auto mt-4 max-w-xl text-sm leading-6 text-white/55 sm:text-base">
-            Hold an ORVEX Passport to unlock your daily Point ORVEX reward on Base.
-          </p>
         </section>
 
-        <div className="mx-auto grid max-w-5xl items-start gap-5 lg:grid-cols-[1.15fr_0.85fr]">
+        <div className="mx-auto grid max-w-6xl items-start gap-5 lg:grid-cols-[1.2fr_0.8fr]">
           <section
-            className={`relative overflow-hidden rounded-[2rem] border border-blue-300/15 bg-[#0d1020]/90 p-5 shadow-[0_24px_90px_-40px_rgba(76,105,255,.55)] backdrop-blur-xl transition duration-300 hover:border-blue-300/25 sm:p-8 ${justClaimed ? "ring-1 ring-emerald-300/40" : ""}`}
+            className={`group relative overflow-hidden rounded-[2rem] border border-blue-200/15 bg-[#0d1020]/90 p-5 shadow-[0_30px_100px_-45px_rgba(76,105,255,.5)] backdrop-blur-xl transition duration-500 hover:-translate-y-0.5 hover:border-blue-200/25 sm:p-8 ${justClaimed ? "ring-1 ring-emerald-300/40" : ""}`}
           >
             <div
               aria-hidden
-              className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-violet-500/15 blur-[90px]"
+              className="pointer-events-none absolute -right-20 -top-28 h-80 w-80 rounded-full bg-violet-500/15 blur-[100px] transition duration-700 group-hover:bg-violet-400/20"
+            />
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -left-28 bottom-0 h-52 w-52 rounded-full bg-blue-500/[0.07] blur-[80px]"
             />
             <div className="relative">
+              <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/45">
+                  <span className="h-1.5 w-1.5 rounded-full bg-blue-300 shadow-[0_0_10px_#93c5fd]" />{" "}
+                  Daily drop
+                </div>
+                <span className="rounded-full border border-white/[0.08] bg-white/[0.035] px-3 py-1 text-[10px] font-medium text-white/45">
+                  Passport exclusive
+                </span>
+              </div>
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <div className="text-xs font-medium uppercase tracking-[0.16em] text-white/45">
                     Available today
                   </div>
                   <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <span className="text-4xl font-semibold tracking-tight text-white sm:text-5xl">
+                    <span className="bg-gradient-to-r from-white via-blue-100 to-blue-300 bg-clip-text text-4xl font-semibold tracking-tight text-transparent sm:text-6xl">
                       {DAILY_REWARD.toFixed(4)}
                     </span>
                     <span className="text-sm font-medium text-blue-200/75">Point ORVEX</span>
@@ -219,12 +267,12 @@ function PointPage() {
                     {MULTIPLIER.toFixed(2)}x holder multiplier
                   </div>
                 </div>
-                <div className="grid h-14 w-14 place-items-center rounded-2xl border border-blue-300/20 bg-blue-400/[0.08] text-blue-200 shadow-[0_0_32px_-12px_rgba(96,165,250,.7)]">
-                  <Coins className="h-7 w-7" />
+                <div className="grid h-16 w-16 place-items-center rounded-[1.35rem] border border-blue-200/20 bg-gradient-to-br from-blue-300/[0.12] to-violet-300/[0.08] text-blue-100 shadow-[0_0_35px_-14px_rgba(96,165,250,.8)] transition duration-500 group-hover:rotate-3 group-hover:scale-105">
+                  <Coins className="h-8 w-8" />
                 </div>
               </div>
 
-              <div className="my-7 h-px bg-white/[0.08]" />
+              <div className="my-7 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
 
               {!isConnected ? (
                 <AccessMessage
@@ -317,15 +365,26 @@ function PointPage() {
           </section>
 
           <aside className="space-y-4">
-            <section className="rounded-[1.75rem] border border-white/10 bg-[#0d1020]/80 p-5 backdrop-blur-xl sm:p-6">
-              <div className="flex items-center gap-2 text-sm font-medium text-white/70">
-                <Coins className="h-4 w-4 text-blue-300" /> Your Point ORVEX
+            <section className="relative overflow-hidden rounded-[1.75rem] border border-white/[0.09] bg-gradient-to-br from-[#11182b]/95 via-[#0d1020]/95 to-[#17132a]/90 p-5 shadow-[0_20px_65px_-45px_rgba(129,140,248,.4)] backdrop-blur-xl transition duration-300 hover:border-white/15 sm:p-6">
+              <div
+                aria-hidden
+                className="pointer-events-none absolute -right-16 -top-20 h-40 w-40 rounded-full bg-indigo-400/10 blur-[60px]"
+              />
+              <div className="relative flex items-start justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-white/55">
+                    <Coins className="h-4 w-4 text-blue-300" /> Your Point ORVEX
+                  </div>
+                  <div className="mt-4 bg-gradient-to-r from-white via-blue-100 to-violet-200 bg-clip-text text-3xl font-semibold tracking-tight text-transparent sm:text-4xl">
+                    {record.totalPoints.toFixed(4)}
+                  </div>
+                  <div className="mt-1 text-xs text-white/40">Total points on this device</div>
+                </div>
+                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-violet-200/15 bg-violet-300/[0.06] text-violet-200/80">
+                  <Sparkles className="h-4 w-4" />
+                </div>
               </div>
-              <div className="mt-4 text-3xl font-semibold tracking-tight text-white">
-                {record.totalPoints.toFixed(4)}
-              </div>
-              <div className="mt-1 text-xs text-white/40">Total points on this device</div>
-              <div className="mt-5 h-px bg-white/[0.08]" />
+              <div className="relative mt-5 h-px bg-white/[0.08]" />
               <div className="mt-4 flex items-center justify-between gap-3 text-xs">
                 <span className="text-white/45">Last preview claim</span>
                 <span className="text-right text-white/70">
@@ -344,7 +403,7 @@ function PointPage() {
               )}
             </section>
 
-            <section className="rounded-[1.75rem] border border-white/10 bg-[#0d1020]/80 p-5 backdrop-blur-xl sm:p-6">
+            <section className="rounded-[1.75rem] border border-white/[0.09] bg-[#0d1020]/75 p-5 backdrop-blur-xl transition duration-300 hover:border-violet-200/20 sm:p-6">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-sm font-medium text-white/70">
                   <Gem className="h-4 w-4 text-violet-300" /> Passport check
@@ -377,9 +436,10 @@ function PointPage() {
           </aside>
         </div>
 
-        <p className="mx-auto mt-6 max-w-5xl rounded-xl border border-amber-200/10 bg-amber-200/[0.025] px-4 py-3 text-center text-[11px] leading-5 text-amber-100/55">
-          Preview mode: points and the 24-hour cooldown are stored in this browser only. Connect a
-          backend claim API and persistent point ledger before issuing real rewards.
+        <p className="mx-auto mt-6 max-w-6xl rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3 text-center text-[11px] leading-5 text-white/40">
+          <span className="font-semibold text-blue-200/70">Preview mode.</span> Points and the
+          24-hour cooldown are stored in this browser only. A backend claim API and persistent point
+          ledger are required for real rewards.
         </p>
       </div>
       <WalletModal open={walletOpen} onClose={() => setWalletOpen(false)} />
