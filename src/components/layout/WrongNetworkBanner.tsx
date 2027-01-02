@@ -6,7 +6,12 @@ export function WrongNetworkBanner() {
   const { isConnected } = useAccount();
   const chainId = useChainId();
   const { location } = useRouterState();
-  const targetChain = location.pathname.startsWith("/mint") ? base : litvm;
+  const targetChain =
+    location.pathname.startsWith("/mint") ||
+    location.pathname === "/point" ||
+    location.pathname.startsWith("/point/")
+      ? base
+      : litvm;
   const { switchChain, isPending } = useSwitchChain();
   if (!isConnected || chainId === targetChain.id) return null;
   return (
