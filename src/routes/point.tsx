@@ -115,7 +115,7 @@ function PointPage() {
         setBalanceError(true);
       } else {
         setRecord({
-          totalPoints: data?.total_points ?? 0,
+          totalPoints: Number(data?.total_points ?? 0),
           lastClaimAt: data?.last_claim_at ? Date.parse(data.last_claim_at) : null,
           lastClaimAmount: null,
         });
@@ -138,7 +138,7 @@ function PointPage() {
           if (!active || payload.eventType === "DELETE") return;
           const row = payload.new as { total_points: number; last_claim_at: string | null };
           setRecord({
-            totalPoints: row.total_points,
+            totalPoints: Number(row.total_points),
             lastClaimAt: row.last_claim_at ? Date.parse(row.last_claim_at) : null,
             lastClaimAmount: null,
           });
@@ -160,6 +160,12 @@ function PointPage() {
   const isHolder = ownership.data !== undefined && ownership.data > 0n;
   const nextClaimAt = record.lastClaimAt === null ? null : record.lastClaimAt + COOLDOWN;
   const remaining = nextClaimAt === null ? 0 : Math.max(0, nextClaimAt - now);
+  const pendingPoints =
+    record.lastClaimAt === null
+      ? DAILY_REWARD
+      : DAILY_REWARD * Math.min(1, Math.max(0, now - record.lastClaimAt) / COOLDOWN);
+  const canShowPending =
+    isConnected && isHolder && !ownership.isError && !balanceLoading && !balanceError;
   const canClaim =
     isConnected &&
     isHolder &&
@@ -179,7 +185,7 @@ function PointPage() {
         `Wallet: ${address.toLowerCase()}`,
         `Issued At: ${Date.now()}`,
         `Nonce: ${crypto.randomUUID()}`,
-      ].join("\\n");
+      ].join("\n");
       const proofSignature = await signMessageAsync({ message: proofMessage });
       const result = await claimDailyPointServer({
         data: { wallet: address, proofMessage, proofSignature },
@@ -193,8 +199,8 @@ function PointPage() {
       setNow(Date.now());
       setJustClaimed(true);
       toast.push({
-        title: "Point saved to Supabase",
-        description: `${DAILY_REWARD.toFixed(4)} Point ORVEX added. Your balance is synced in real time.`,
+        title: "Point claimed",
+        description: `${result.balance.lastClaimAmount.toFixed(4)} Point ORVEX added to your balance.`,
         type: "success",
       });
     } catch (error) {
@@ -312,17 +318,16 @@ function PointPage() {
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <div className="text-xs font-medium uppercase tracking-[0.16em] text-white/45">
-                    Available today
+                    {record.lastClaimAt === null ? "First claim" : "Accruing toward next claim"}
                   </div>
                   <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
                     <span className="bg-gradient-to-r from-white via-blue-100 to-blue-300 bg-clip-text text-4xl font-semibold tracking-tight text-transparent sm:text-6xl">
-                      {DAILY_REWARD.toFixed(4)}
+                      {canShowPending ? pendingPoints.toFixed(6) : "—"}
                     </span>
                     <span className="text-sm font-medium text-blue-200/75">Point ORVEX</span>
                   </div>
                   <div className="mt-2 text-xs text-white/40">
-                    {BASE_REWARD.toFixed(2)} base points <span className="text-white/25">×</span>{" "}
-                    {MULTIPLIER.toFixed(2)}x holder multiplier
+                    {DAILY_REWARD.toFixed(4)} Point per 24 hours · updates every second
                   </div>
                 </div>
                 <div className="grid h-16 w-16 place-items-center rounded-[1.35rem] border border-blue-200/20 bg-gradient-to-br from-blue-300/[0.12] to-violet-300/[0.08] text-blue-100 shadow-[0_0_35px_-14px_rgba(96,165,250,.8)] transition duration-500 group-hover:rotate-3 group-hover:scale-105">
@@ -369,6 +374,21 @@ function PointPage() {
                     </Button>
                   }
                 />
+              ) : balanceError ? (
+                <AccessMessage
+                  icon={<RefreshCw className="h-5 w-5" />}
+                  title="Could not load Point balance"
+                  message="Your balance and claim status are unavailable. Please try again later."
+                  action={
+                    <Button
+                      variant="outline"
+                      onClick={() => window.location.reload()}
+                      className="mt-4 rounded-xl border-white/10 bg-white/[0.04] text-white hover:bg-white/10"
+                    >
+                      <RefreshCw className="h-4 w-4" /> Try again
+                    </Button>
+                  }
+                />
               ) : !isHolder ? (
                 <AccessMessage
                   icon={<LockKeyhole className="h-5 w-5" />}
@@ -408,9 +428,21 @@ function PointPage() {
                     {remaining > 0
                       ? `Claim available in ${formatCountdown(remaining)}`
                       : claiming
-                        ? "Saving preview claim…"
+                        ? "Confirming claim…"
                         : "Claim Daily Point"}
                   </Button>
+                  <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-white/[0.07] bg-black/10 p-3 text-xs">
+                    <div>
+                      <p className="text-white/40">Accrual rate</p>
+                      <p className="mt-1 font-mono text-white/80">
+                        {(DAILY_REWARD / 24).toFixed(6)} / hour
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-white/40">Next claim (hh:mm:ss)</p>
+                      <p className="mt-1 font-mono text-blue-200">{formatCountdown(remaining)}</p>
+                    </div>
+                  </div>
                   <div className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-white/35">
                     <Clock3 className="h-3.5 w-3.5" />
                     {remaining > 0
@@ -438,12 +470,16 @@ function PointPage() {
                       ? "••••"
                       : balanceError
                         ? "Unavailable"
-                        : record.totalPoints.toFixed(4)}
+                        : isConnected
+                          ? record.totalPoints.toFixed(4)
+                          : "—"}
                   </div>
                   <div className="mt-1 text-xs text-white/40">
                     {balanceError
-                      ? "Could not load your Supabase balance"
-                      : "Total points · synced with Supabase"}
+                      ? "Could not load your balance"
+                      : isConnected
+                        ? "Claimed points · stored off-chain"
+                        : "Connect a wallet to view your balance"}
                   </div>
                 </div>
                 <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-violet-200/15 bg-violet-300/[0.06] text-violet-200/80">
@@ -503,9 +539,10 @@ function PointPage() {
         </div>
 
         <p className="mx-auto mt-6 max-w-6xl rounded-xl border border-emerald-200/10 bg-emerald-200/[0.025] px-4 py-3 text-center text-[11px] leading-5 text-white/45">
-          <span className="font-semibold text-emerald-200/75">Supabase connected.</span> Points and
-          the 24-hour cooldown are persisted in the database; balance changes are synchronized with
-          Realtime.
+          <span className="font-semibold text-emerald-200/75">How it works.</span> Your first claim
+          is available immediately. After that, the next reward accrues over 24 hours, up to{" "}
+          {DAILY_REWARD.toFixed(4)} Point. The live amount is an estimate; points are added to your
+          off-chain balance when you claim. Passport ownership is checked on Base at claim time.
         </p>
       </div>
       <WalletModal open={walletOpen} onClose={() => setWalletOpen(false)} />
