@@ -70,6 +70,11 @@ export const Route = createFileRoute("/point")({
 });
 
 function PointPage() {
+  const { address } = useAccount();
+  return <PointContent key={address?.toLowerCase() ?? "disconnected"} />;
+}
+
+function PointContent() {
   const { address, isConnected } = useAccount();
   const { signMessageAsync } = useSignMessage();
   const toast = useToast();
@@ -80,6 +85,7 @@ function PointPage() {
   const [now, setNow] = useState(() => Date.now());
   const [claiming, setClaiming] = useState(false);
   const [justClaimed, setJustClaimed] = useState(false);
+  const [balanceRefresh, setBalanceRefresh] = useState(0);
 
   const ownership = useReadContract({
     address: NFT_CONTRACT,
@@ -99,26 +105,34 @@ function PointPage() {
     }
 
     let active = true;
+    let revision = 0;
     const wallet = address.toLowerCase();
     setRecord(emptyRecord);
     setBalanceLoading(true);
     setBalanceError(false);
 
     const loadBalance = async () => {
+      const requestRevision = ++revision;
       const { data, error } = await supabase
         .from("nft_point_balances")
         .select("total_points, last_claim_at")
         .eq("wallet_address", wallet)
         .maybeSingle();
-      if (!active) return;
+      if (!active || requestRevision !== revision) return;
       if (error) {
         setBalanceError(true);
       } else {
-        setRecord({
-          totalPoints: Number(data?.total_points ?? 0),
-          lastClaimAt: data?.last_claim_at ? Date.parse(data.last_claim_at) : null,
-          lastClaimAmount: null,
-        });
+        setBalanceError(false);
+        const lastClaimAt = data?.last_claim_at ? Date.parse(data.last_claim_at) : null;
+        setRecord((current) =>
+          (current.lastClaimAt ?? 0) > (lastClaimAt ?? 0)
+            ? current
+            : {
+                totalPoints: Number(data?.total_points ?? 0),
+                lastClaimAt,
+                lastClaimAmount: current.lastClaimAt === lastClaimAt ? current.lastClaimAmount : null,
+              },
+        );
       }
       setBalanceLoading(false);
     };
@@ -136,21 +150,36 @@ function PointPage() {
         },
         (payload) => {
           if (!active || payload.eventType === "DELETE") return;
+          revision++;
           const row = payload.new as { total_points: number; last_claim_at: string | null };
-          setRecord({
-            totalPoints: Number(row.total_points),
-            lastClaimAt: row.last_claim_at ? Date.parse(row.last_claim_at) : null,
-            lastClaimAmount: null,
-          });
+          const lastClaimAt = row.last_claim_at ? Date.parse(row.last_claim_at) : null;
+          setRecord((current) =>
+            (current.lastClaimAt ?? 0) > (lastClaimAt ?? 0)
+              ? current
+              : {
+                  totalPoints: Number(row.total_points),
+                  lastClaimAt,
+                  lastClaimAmount: current.lastClaimAt === lastClaimAt ? current.lastClaimAmount : null,
+                },
+          );
+          setBalanceError(false);
+          setBalanceLoading(false);
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") void loadBalance();
+      });
+    const interval = window.setInterval(() => void loadBalance(), 30_000);
+    const refreshOnFocus = () => void loadBalance();
+    window.addEventListener("focus", refreshOnFocus);
 
     return () => {
       active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refreshOnFocus);
       void supabase.removeChannel(channel);
     };
-  }, [address]);
+  }, [address, balanceRefresh]);
 
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
@@ -204,6 +233,7 @@ function PointPage() {
         type: "success",
       });
     } catch (error) {
+      setBalanceRefresh((value) => value + 1);
       toast.push({
         title: "Point claim failed",
         description: error instanceof Error ? error.message : "Please try again.",

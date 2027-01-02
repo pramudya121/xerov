@@ -442,7 +442,12 @@ export function ConnectButton() {
   const { connectAsync, connectors } = useConnect();
   const chainId = useChainId();
   const { location } = useRouterState();
-  const targetChain = location.pathname.startsWith("/mint") ? base : litvm;
+  const targetChain =
+    location.pathname.startsWith("/mint") ||
+    location.pathname === "/point" ||
+    location.pathname.startsWith("/point/")
+      ? base
+      : litvm;
   const { switchChain } = useSwitchChain();
   const detected = useEip6963Providers();
   const wrong = isConnected && chainId !== targetChain.id;

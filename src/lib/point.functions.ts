@@ -67,7 +67,13 @@ export const claimDailyPoint = createServerFn({ method: "POST" })
       expires_at: new Date(Date.now() + 2 * 60_000).toISOString(),
     });
     if (nonceError)
-      return { ok: false as const, error: "This wallet proof has already been used." };
+      return {
+        ok: false as const,
+        error:
+          nonceError.code === "23505"
+            ? "This wallet proof has already been used."
+            : "Could not save the wallet proof. Please try again.",
+      };
 
     await supabaseAdmin
       .from("nft_point_nonces")
